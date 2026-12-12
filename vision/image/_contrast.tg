@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from ..array import histogram_rank_u8, histogram_u8
+
+
+def _rank(size: int, quantile: int) -> int:
+    # Nearest rank, with quantile zero selecting the first sample.
+    whole: int = (size // 10000) * quantile
+    tail: int = ((size % 10000) * quantile + 9999) // 10000
+    return max(0, whole + tail - 1)
+
+
+def _contrast_bounds(data: bytearray, width: int, height: int, stride: int,
+                     low_quantile: int, high_quantile: int) -> list[int]:
+    if width < 1 or height < 1:
+        raise ValueError("contrast requires a nonempty image")
+    if low_quantile < 0 or high_quantile > 10000 or low_quantile >= high_quantile:
+        raise ValueError("contrast quantiles must be ordered within 0..10000")
+    counts: list[int] = histogram_u8(data, width, height, stride)
+    size: int = width * height
+    return [histogram_rank_u8(counts, _rank(size, low_quantile)),
+            histogram_rank_u8(counts, _rank(size, high_quantile))]
+
+
+def _stretch(data: bytearray, out: bytearray, width: int, height: int, stride: int, bounds: list[int]) -> None:
+    lower: int = bounds[0]
+    upper: int = bounds[1]
+    span: int = upper - lower
+    if span == 0 or span == 255:
+        for y in range(height):
+            out.copy_from(data, y * stride, y * width, width)
+        return
+    table: bytearray = bytearray(256)
+    for i in range(256):
+        scaled: int = (max(0, min(span, i - lower)) * 255 + span // 2) // span
+        table[i] = u8(scaled)
+    if stride == width:
+        for i in range(width * height):
+            out[i] = table[int(data[i])]
+    else:
+        for y in range(height):
+            src: int = y * stride
+            shift: int = y * width - src
+            for i in range(src, src + width):
+                out[i + shift] = table[int(data[i])]
+
+
+def robust_contrast_gray8(data: bytearray, width: int, height: int, stride: int,
+                          low_quantile: int = 100, high_quantile: int = 9900) -> bytearray:
+    """Return a packed Gray8 plane stretched between the requested quantiles (parts per 10,000)."""
+    bounds: list[int] = _contrast_bounds(data, width, height, stride, low_quantile, high_quantile)
+    out: bytearray = bytearray(width * height)
+    _stretch(data, out, width, height, stride, bounds)
+    return out
+
+
+def robust_contrast_gray8_into(data: bytearray, out: bytearray, width: int, height: int, stride: int,
+                               low_quantile: int = 100, high_quantile: int = 9900) -> None:
+    """Write a packed Gray8 contrast stretch into reusable storage. Source and output may alias."""
+    if width < 1 or height < 1 or width > len(out) // height:
+        raise ValueError("invalid contrast output shape or storage")
+    bounds: list[int] = _contrast_bounds(data, width, height, stride, low_quantile, high_quantile)
+    _stretch(data, out, width, height, stride, bounds)

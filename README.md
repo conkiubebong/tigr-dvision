@@ -16,6 +16,8 @@ print(product.at(0, 0))
 - `MatrixF64` owns a contiguous row-major matrix. `matrix_f64` copies borrowed values and validates the shape. Zero-length dimensions are supported.
 - `matmul_f64` produces an independently owned result. One cache-sized packed panel of the right operand is reused across rows. Incompatible dimensions or invalid storage raise `ValueError`.
 - `transpose_f64` returns a tiled copy. `dot_f64` accepts equally sized borrowed vectors and returns a double-precision scalar.
+- `histogram_u8(data, width, height, stride)` returns 256 integer counts for a strided two-dimensional byte array. The buffer must contain every padded row. Padding is excluded and an empty shape returns zero counts. The implementation selects between direct counting and counting runs of equal values. Both paths count every sample exactly.
+- `histogram_rank_u8(counts, rank)` selects the sample at a zero-based rank in sorted order without sorting the bytes. Negative counts and ranks outside the represented samples raise `ValueError`.
 
 ## Template matching
 
@@ -24,6 +26,22 @@ print(product.at(0, 0))
 - The correlation engine keeps rolling column statistics, bounds remaining dot products and checks NMS against nearby spatial bins. Best-only search checks affine matches and uses a high-scoring near match as a starting score. Sparse pixel checks can rule out windows whose correlation cannot meet that score, with full integer dot products for the remaining windows. This screening is also available for strict all-match thresholds. The engine retains eligible results when requesting all matches.
 
 The core accepts pixel buffers. DMIV adds screenshot decoding, named templates, region selection and raster annotations.
+
+## Gray8 contrast
+
+`robust_contrast_gray8(data, width, height, stride, low_quantile=100, high_quantile=9900)`
+stretches the Gray8 samples between the requested nearest-rank quantiles to 0–255.
+Quantiles use parts per 10,000, so the defaults select the 1st and 99th percentiles.
+Zero selects the minimum and 10,000 selects the maximum. Values outside the bounds
+are clipped. Values between the bounds are rounded to nearest with ties up. When
+both bounds select the same sample value, the pixels are copied unchanged.
+
+`robust_contrast_gray8_into(data, out, width, height, stride, ...)` writes
+`width * height` packed pixels into an existing buffer and preserves its suffix.
+It also accepts the same buffer as source and destination, including when the
+source has row padding. An empty image, invalid quantiles or insufficient
+storage raises `ValueError` before writing. The histogram and lookup table have
+256 entries each regardless of image size.
 
 ## Verification
 
@@ -34,11 +52,13 @@ mkdir -p out
 daomai build tests/matrix_driver.tg --release --strict --path . -o out/matrix-test
 daomai build tests/template_driver.tg --release --strict --path . -o out/template-test
 daomai build tests/correlation_driver.tg --release --strict --path . -o out/correlation-test
+daomai build tests/gray8_stats_driver.tg --release --strict --path . -o out/gray8-stats-test
 python3 tests/check_matrix.py out/matrix-test
 python3 tests/check_template.py out/template-test
 python3 tests/check_correlation.py out/correlation-test
+python3 tests/check_gray8_stats.py out/gray8-stats-test
 ```
 
-Algorithm and reference implementations include Rust [matrixmultiply](https://github.com/bluss/matrixmultiply), Rust [ndarray](https://github.com/rust-ndarray/ndarray), Rust [imageproc](https://github.com/image-rs/imageproc) and [OpenCV template matching](https://docs.opencv.org/4.x/df/dfb/group__imgproc__object.html). The Tigr source is independently implemented.
+Algorithm and reference implementations include Rust [matrixmultiply](https://github.com/bluss/matrixmultiply), Rust [ndarray](https://github.com/rust-ndarray/ndarray), [imageproc histogram and percentile](https://docs.rs/imageproc/0.27.0/imageproc/stats/index.html) and [OpenCV template matching](https://docs.opencv.org/4.x/df/dfb/group__imgproc__object.html). The Tigr source is independently implemented.
 
 Use the library under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from vision import histogram_rank_u8, histogram_u8
+from vision.image import robust_contrast_gray8, robust_contrast_gray8_into
+
+
+def _checks() -> None:
+    data: bytearray = bytearray(4)
+    data[0] = u8(50)
+    data[1] = u8(55)
+    data[2] = u8(60)
+    data[3] = u8(75)
+    no_rows: list[int] = histogram_u8(data, 4, 0, 4)
+    no_cols: list[int] = histogram_u8(data, 0, 40, 0)
+    assert no_rows[50] == 0 and no_cols[0] == 0
+    counts: list[int] = histogram_u8(data, 4, 1, 4)
+    assert histogram_rank_u8(counts, 0) == 50
+    assert histogram_rank_u8(counts, 3) == 75
+    counts[1] = 4294967296
+    assert histogram_rank_u8(counts, 4294967296) == 50
+    counts[255] = -1
+    rejected: bool = False
+    try:
+        value: int = histogram_rank_u8(counts, 0)
+    except ValueError:
+        rejected = True
+    assert rejected
+    rejected = False
+    try:
+        value2: int = histogram_rank_u8([1], 0)
+    except ValueError:
+        rejected = True
+    assert rejected
+    rejected = False
+    try:
+        actual_counts: list[int] = histogram_u8(data, 4, 1, 4)
+        value3: int = histogram_rank_u8(actual_counts, 4)
+    except ValueError:
+        rejected = True
+    assert rejected
+    out: bytearray = bytearray(4)
+    for i in range(len(out)):
+        out[i] = u8(42)
+    rejected = False
+    try:
+        robust_contrast_gray8_into(data, out, 4, 1, 5)
+    except ValueError:
+        rejected = True
+    assert rejected and int(out[0]) == 42 and int(out[3]) == 42
+    rejected = False
+    try:
+        robust_contrast_gray8_into(data, out, 4, 1, 4, 5000, 5000)
+    except ValueError:
+        rejected = True
+    assert rejected and int(out[0]) == 42 and int(out[3]) == 42
+    short: bytearray = bytearray(3)
+    rejected = False
+    try:
+        robust_contrast_gray8_into(data, short, 4, 1, 4)
+    except ValueError:
+        rejected = True
+    assert rejected
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 1] == "check":
+        _checks()
+        return
+    at: int = len(args) - 6
+    raw: list[int] = fs.read_bytes(args[at])
+    data: bytearray = bytearray(len(raw))
+    for i in range(len(raw)):
+        data[i] = u8(raw[i])
+    width: int = int(args[at + 1])
+    height: int = int(args[at + 2])
+    stride: int = int(args[at + 3])
+    low: int = int(args[at + 4])
+    high: int = int(args[at + 5])
+    counts: list[int] = histogram_u8(data, width, height, stride)
+    out: bytearray = robust_contrast_gray8(data, width, height, stride, low, high)
+    reused: bytearray = bytearray(len(out) + 4)
+    for i in range(len(reused)):
+        reused[i] = u8(19)
+    robust_contrast_gray8_into(data, reused, width, height, stride, low, high)
+    robust_contrast_gray8_into(data, data, width, height, stride, low, high)
+    for i in range(len(out)):
+        assert int(out[i]) == int(reused[i])
+        assert int(out[i]) == int(data[i])
+    for i in range(len(out), len(reused)):
+        assert int(reused[i]) == 19
+    for i in range(len(out), len(data)):
+        assert int(data[i]) == raw[i]
+    for n in counts:
+        print(n)
+    for i in range(len(out)):
+        print(int(out[i]))
+
+
+_run(sys.argv)

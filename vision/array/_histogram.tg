@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+
+def _prefer_runs(data: bytearray, width: int, height: int, stride: int) -> bool:
+    # A small sample chooses the counting loop. Both loops count every pixel.
+    if width < 32 or height < 8:
+        return False
+    column_step: int = (width - 1) // 8
+    row_step: int = height // 8 * stride
+    equal_pairs: int = 0
+    for y in range(8):
+        first: int = y * row_step
+        for x in range(8):
+            i: int = first + x * column_step
+            if data[i] == data[i + 1]:
+                equal_pairs += 1
+    return equal_pairs >= 32
+
+
+def histogram_u8(data: bytearray, width: int, height: int, stride: int) -> list[int]:
+    """Count byte values in a strided two-dimensional array, excluding row padding."""
+    if width < 0 or height < 0 or stride < width:
+        raise ValueError("invalid byte array shape")
+    if height > 0 and stride > len(data) // height:
+        raise ValueError("invalid byte array shape or storage")
+    counts: list[int] = []
+    counts.resize(256)
+    if width == 0:
+        return counts
+    if _prefer_runs(data, width, height, stride):
+        for y in range(height):
+            start: int = y * stride
+            value: int = int(data[start])
+            run: int = 1
+            for i in range(start + 1, start + width):
+                sample: int = int(data[i])
+                if sample != value:
+                    counts[value] += run
+                    value = sample
+                    run = 0
+                run += 1
+            counts[value] += run
+    else:
+        for y in range(height):
+            row: int = y * stride
+            for i in range(row, row + width):
+                counts[int(data[i])] += 1
+    return counts
+
+
+def histogram_rank_u8(counts: list[int], rank: int) -> int:
+    """Return the byte at a zero-based rank in the sorted samples represented by counts."""
+    if len(counts) != 256 or rank < 0:
+        raise ValueError("invalid byte histogram or rank")
+    value: int = -1
+    for i in range(256):
+        count: int = counts[i]
+        if count < 0:
+            raise ValueError("negative histogram count")
+        if value < 0:
+            if rank < count:
+                value = i
+            else:
+                rank -= count
+    if value < 0:
+        raise ValueError("rank is outside the histogram samples")
+    return value
