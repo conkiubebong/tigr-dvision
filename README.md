@@ -14,7 +14,7 @@ print(product.at(0, 0))
 ```
 
 - `MatrixF64` owns a contiguous row-major matrix. `matrix_f64` copies borrowed values and validates the shape. Zero-length dimensions are supported.
-- `matmul_f64` produces an independently owned result. One cache-sized packed panel of the right operand is reused across rows. Incompatible dimensions or invalid storage raise `ValueError`.
+- `matmul_f64` produces an independently owned result. It reuses a cache-sized packed panel of the right operand and computes two output rows together. Incompatible dimensions or invalid storage raise `ValueError`.
 - `transpose_f64` returns a tiled copy. `dot_f64` accepts equally sized borrowed vectors and returns a double-precision scalar.
 - `histogram_u8(data, width, height, stride)` returns 256 integer counts for a strided two-dimensional byte array. The buffer must contain every padded row. Padding is excluded and an empty shape returns zero counts. The implementation selects between direct counting and counting runs of equal values. Both paths count every sample exactly.
 - `histogram_rank_u8(counts, rank)` selects the sample at a zero-based rank in sorted order without sorting the bytes. Negative counts and ranks outside the represented samples raise `ValueError`.
@@ -23,7 +23,7 @@ print(product.at(0, 0))
 
 - `find_template` searches strided Gray8, GrayAlpha8, RGB8 or RGBA8 planes. It returns the smallest sum of absolute channel differences up to the caller's threshold. Zero requests an exact match. The first top-left match wins a tie.
 - `match_template_gray8` implements zero-mean normalized correlation over Gray8. Its inclusive threshold defaults to 0.85. Pass `find_all=False` for one best hit or set `nms_threshold` to control overlap suppression, which defaults to 0.3 intersection over union. Results are sorted by descending score with top-left order for ties. A flat template scores one across the scan as in OpenCV.
-- The correlation engine keeps rolling column statistics, bounds remaining dot products and checks NMS against nearby spatial bins. Best-only search checks affine matches and uses a high-scoring near match as a starting score. Sparse pixel checks can rule out windows whose correlation cannot meet that score, with full integer dot products for the remaining windows. This screening is also available for strict all-match thresholds. The engine retains eligible results when requesting all matches.
+- The correlation engine keeps rolling column statistics, bounds remaining dot products and checks NMS against nearby spatial bins. Best-only search checks affine matches and can use a high-scoring near match as a starting score. For slightly noisy templates, pairs of equal-valued template pixels give an additional bound on the correlation of a window. All remaining candidates receive a full score. Strict all-match thresholds also use affine bounds, and the engine retains eligible results when requesting all matches.
 
 The core accepts pixel buffers. DMIV adds screenshot decoding, named templates, region selection and raster annotations.
 

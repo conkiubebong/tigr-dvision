@@ -114,6 +114,46 @@ def _multiply_row(left: list[float], out: list[float], panel: list[float], a: in
         out[c + col] = total
 
 
+def _multiply_rows(left: list[float], out: list[float], panel: list[float], a: int, c: int,
+                    left_cols: int, out_cols: int, count: int, depth: int) -> None:
+    # Reuse each right-panel load across both rows while preserving the
+    # accumulation order of each output cell.
+    next_a: int = a + left_cols
+    next_c: int = c + out_cols
+    end: int = count & -2
+    for col in range(0, end, 2):
+        c00: float = out[c + col]
+        c01: float = out[c + col + 1]
+        c10: float = out[next_c + col]
+        c11: float = out[next_c + col + 1]
+        b: int = col
+        for k in range(depth):
+            a0: float = left[a + k]
+            a1: float = left[next_a + k]
+            b0: float = panel[b]
+            b1: float = panel[b + 1]
+            c00 += a0 * b0
+            c01 += a0 * b1
+            c10 += a1 * b0
+            c11 += a1 * b1
+            b += count
+        out[c + col] = c00
+        out[c + col + 1] = c01
+        out[next_c + col] = c10
+        out[next_c + col + 1] = c11
+    for col in range(end, count):
+        tail0: float = out[c + col]
+        tail1: float = out[next_c + col]
+        tail_at: int = col
+        for k in range(depth):
+            b_value: float = panel[tail_at]
+            tail0 += left[a + k] * b_value
+            tail1 += left[next_a + k] * b_value
+            tail_at += count
+        out[c + col] = tail0
+        out[next_c + col] = tail1
+
+
 def matmul_f64(left: MatrixF64, right: MatrixF64) -> MatrixF64:
     """Multiply compatible matrices with a reusable cache-sized right panel.
 
@@ -129,12 +169,16 @@ def matmul_f64(left: MatrixF64, right: MatrixF64) -> MatrixF64:
         return result
     panel: list[float] = []
     panel.resize(min(left.cols, _PANEL_ROWS) * min(right.cols, _PANEL_COLS))
+    paired_rows: int = left.rows & -2
     for col in range(0, right.cols, _PANEL_COLS):
         width: int = min(_PANEL_COLS, right.cols - col)
         for inner in range(0, left.cols, _PANEL_ROWS):
             depth: int = min(_PANEL_ROWS, left.cols - inner)
             _pack_panel(right, panel, col, inner, width, depth)
-            for row in range(left.rows):
-                _multiply_row(left.values, result.values, panel, row * left.cols + inner,
-                              row * right.cols + col, width, depth)
+            for row in range(0, paired_rows, 2):
+                _multiply_rows(left.values, result.values, panel, row * left.cols + inner,
+                               row * right.cols + col, left.cols, right.cols, width, depth)
+            if paired_rows < left.rows:
+                _multiply_row(left.values, result.values, panel, paired_rows * left.cols + inner,
+                              paired_rows * right.cols + col, width, depth)
     return result
