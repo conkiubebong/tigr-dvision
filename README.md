@@ -21,7 +21,7 @@ print(product.at(0, 0))
 
 - `find_template` searches strided Gray8, GrayAlpha8, RGB8 or RGBA8 planes. It returns the smallest sum of absolute channel differences up to the caller's threshold. Zero requests an exact match. The first top-left match wins a tie.
 - `match_template_gray8` implements zero-mean normalized correlation over Gray8. Its inclusive threshold defaults to 0.85. Pass `find_all=False` for one best hit or set `nms_threshold` to control overlap suppression, which defaults to 0.3 intersection over union. Results are sorted by descending score with top-left order for ties. A flat template scores one across the scan as in OpenCV.
-- The correlation engine keeps rolling column statistics, bounds remaining dot products and checks NMS against nearby spatial bins. Best-only search first checks exactly affine matches with integer arithmetic. It stores eligible results when requesting all matches.
+- The correlation engine keeps rolling column statistics, bounds remaining dot products and checks NMS against nearby spatial bins. Best-only search checks affine matches and uses a high-scoring near match as a starting score. Sparse pixel checks can rule out windows whose correlation cannot meet that score, with full integer dot products for the remaining windows. This screening is also available for strict all-match thresholds. The engine retains eligible results when requesting all matches.
 
 The core accepts pixel buffers. DMIV adds screenshot decoding, named templates, region selection and raster annotations.
 

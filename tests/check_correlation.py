@@ -66,6 +66,74 @@ def compare(driver, folder, image, template, threshold, nms, all_hits=True, *, s
                 assert abs(direct(region, template) - score) < 0.000001
 
 
+def exhaustive_scores(image, template):
+    model = template.astype(np.int64)
+    count = model.size
+    patches = np.lib.stride_tricks.sliding_window_view(image, model.shape).astype(np.int64)
+    totals = patches.sum(axis=(-2, -1))
+    squares = (patches * patches).sum(axis=(-2, -1))
+    dots = (patches * model).sum(axis=(-2, -1))
+    energies = count * squares - totals * totals
+    reference_energy = count * (model * model).sum() - model.sum() ** 2
+    denominator = np.sqrt(energies.astype(np.float64) * reference_energy)
+    covariance = count * dots - totals * model.sum()
+    return np.divide(covariance, denominator, out=np.zeros_like(denominator), where=denominator != 0)
+
+
+def verify_screened(driver, folder):
+    random = np.random.default_rng(9851)
+    for variation in (3, 100):
+        template = random.integers(120 - variation, 121 + variation, (10, 13), dtype=np.uint8)
+        source = random.integers(0, 256, (42, 73), dtype=np.uint8)
+        ph, pw = template.shape
+        earlier = template.copy()
+        earlier[0, 1] ^= 1 if variation == 3 else 12
+        higher = template.copy()
+        # Perturb a probe position. The heuristic seed does not get to veto it.
+        higher[ph // 2, 0] ^= 1 if variation == 3 else 4
+        source[2:2 + ph, 1:1 + pw] = earlier
+        source[22:22 + ph, 51:51 + pw] = higher
+        source[22:22 + ph, 3:3 + pw] = higher
+        scores = exhaustive_scores(source, template)
+        for floor in (0.85, 0.995, 0.999, 0.999999, 1.0):
+            rank, y, x = min((-float(scores[y, x]), y, x)
+                             for y, x in np.ndindex(scores.shape))
+            found = observed(driver, folder, source, template, floor, False, 0.3)
+            assert len(found) == int(-rank >= floor), (variation, floor, rank, found)
+            if found:
+                assert found[0][:2] == (x, y) and abs(found[0][2] + rank) <= 0.000001
+            if floor >= 0.995:
+                order = sorted((-float(scores[y, x]), y, x)
+                               for y, x in np.ndindex(scores.shape) if scores[y, x] >= floor)
+                # IoU=1 keeps every eligible window to check pruning independently of NMS.
+                hits = observed(driver, folder, source, template, floor, True, 1.0)
+                assert [(y, x) for x, y, _ in hits] == [(y, x) for _, y, x in order]
+                assert all(abs(score + rank) <= 0.000001 for (_, _, score), (rank, _, _) in zip(hits, order))
+
+
+def verify_reduced_contrast(driver, folder):
+    rng = np.random.default_rng(55)
+    ph, pw = 17, 18
+    template = rng.integers(1, 63, (ph, pw), dtype=np.uint8) * 4
+    source = rng.integers(0, 256, (46, 71), dtype=np.uint8)
+    patch = template // 4 + 27
+    patch[0, 0] += 1
+    source[1:1 + ph, 2:2 + pw] = patch
+    source[24:24 + ph, 41:41 + pw] = patch
+    source[24:24 + ph, :pw] = 255 - patch
+    target_score = direct(patch, template)
+    assert target_score > 0.9999
+    for floor in (0.85, 0.9999):
+        best = observed(driver, folder, source, template, floor, False, 0.3)
+        assert len(best) == 1 and best[0][:2] == (2, 1)
+        assert abs(best[0][2] - target_score) < 0.000001
+    hits = observed(driver, folder, source, template, 0.9999, True, 0.3)
+    assert [(x, y) for x, y, _ in hits] == [(2, 1), (41, 24)]
+    source[24:24 + ph, 41:41 + pw] = template // 4 + 27
+    assert observed(driver, folder, source, template, 0.85, False, 0.3) == [(41, 24, 1.0)]
+
+
+
 def verify(driver, folder):
     random = np.random.default_rng(203)
     for rows, cols in ((6, 7), (17, 19), (33, 29), (6, 64)):
@@ -96,4 +164,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="tigr-correlation-") as directory:
         verify(args.driver.resolve(), Path(directory))
+        verify_screened(args.driver.resolve(), Path(directory))
+        verify_reduced_contrast(args.driver.resolve(), Path(directory))
     print("PASS OpenCV correlation scores and detections, NMS, affine brightness, padding and flat templates")
