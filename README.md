@@ -43,6 +43,38 @@ source has row padding. An empty image, invalid quantiles or insufficient
 storage raises `ValueError` before writing. The histogram and lookup table have
 256 entries each regardless of image size.
 
+## Binary mask components
+
+```python
+from vision import MaskComponents, component_stats_gray8
+
+mask: bytearray = bytearray(12)
+mask[1] = u8(255)
+mask[6] = u8(255)
+regions: MaskComponents = component_stats_gray8(mask, 4, 3, 4, connectivity=8)
+region = regions.at(0)
+print(region.area)
+```
+
+`component_stats_gray8(data, width, height, stride, connectivity=8, min_area=1)`
+groups nonzero foreground samples with 4-way or 8-way connectivity. It ignores
+row padding and returns an owned `MaskComponents` table in first-pixel
+raster order. Read its `count` or use `at(index)` to read one component.
+`MaskComponent` gives the top-left coordinate (`x`, `y`), enclosing `width`
+and `height`, `area` in pixels, and exact coordinate sums `sum_x` and `sum_y`.
+Divide the sums by the area for the centroid. `min_area` filters small regions
+after all neighboring runs are merged.
+
+`component_stats_gray8_packed(address, length, width, height, stride, ...)`
+reads from a borrowed native buffer with one byte per sample. Its address
+must remain readable for `length` bytes throughout the call. The packed
+operation requires a backend with native `mem` reads. Both APIs
+ignore padding, require complete padded rows, accept up to 67,108,864 visible
+samples and limit width to 1,048,576 pixels. Invalid shapes or options raise
+`ValueError`. The scan joins horizontal runs from adjacent rows and
+accumulates their statistics without allocating a full-size label image.
+Scratch space scales with row width and the number of provisional regions.
+
 ## Verification
 
 Use the pinned DaoMai compiler source used by DMIV or a compatible newer build. Install NumPy and OpenCV only to run the independent Python tests.
@@ -53,12 +85,19 @@ daomai build tests/matrix_driver.tg --release --strict --path . -o out/matrix-te
 daomai build tests/template_driver.tg --release --strict --path . -o out/template-test
 daomai build tests/correlation_driver.tg --release --strict --path . -o out/correlation-test
 daomai build tests/gray8_stats_driver.tg --release --strict --path . -o out/gray8-stats-test
+daomai build tests/components_driver.tg --release --strict --path . -o out/components-test
 python3 tests/check_matrix.py out/matrix-test
 python3 tests/check_template.py out/template-test
 python3 tests/check_correlation.py out/correlation-test
 python3 tests/check_gray8_stats.py out/gray8-stats-test
+python3 tests/check_components.py out/components-test
 ```
 
+Build and run `tests/components_portable.tg` to verify the checked component
+API on targets without native packed-memory reads.
+
 Algorithm and reference implementations include Rust [matrixmultiply](https://github.com/bluss/matrixmultiply), Rust [ndarray](https://github.com/rust-ndarray/ndarray), [imageproc histogram and percentile](https://docs.rs/imageproc/0.27.0/imageproc/stats/index.html) and [OpenCV template matching](https://docs.opencv.org/4.x/df/dfb/group__imgproc__object.html). The Tigr source is independently implemented.
+
+The component scan follows the run-equivalence approach from [He, Chao and Suzuki](https://pubmed.ncbi.nlm.nih.gov/18390379/). The comparison uses [Rust imageproc region labeling](https://github.com/image-rs/imageproc/blob/main/src/region_labelling.rs) and [OpenCV component statistics](https://docs.opencv.org/4.x/d3/dc0/group__imgproc__shape.html).
 
 Use the library under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

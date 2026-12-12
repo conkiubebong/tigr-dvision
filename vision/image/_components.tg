@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from ._shape import _plane_row_bytes
+
+
+_MAX_SAMPLES: int = 67108864
+_STAT_COLUMNS: int = 7
+_RECORD: int = 8
+
+
+class MaskComponent:
+    """A nonempty foreground component with a half-open bounding rectangle."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    area: int
+    sum_x: int
+    sum_y: int
+
+    def __init__(self, x: int, y: int, width: int, height: int, area: int, sum_x: int, sum_y: int) -> None:
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.area = area
+        self.sum_x = sum_x
+        self.sum_y = sum_y
+
+
+class MaskComponents:
+    """Owned row-major table of foreground component statistics."""
+
+    _values: list[int]
+    count: int
+
+    def __init__(self, count: int) -> None:
+        self._values = []
+        self._values.resize(count * _STAT_COLUMNS)
+        self.count = count
+
+    def at(self, index: int) -> MaskComponent:
+        """Read one component by its zero-based raster-order index."""
+        if index < 0 or index >= self.count:
+            raise ValueError("component index is out of range")
+        i: int = index * _STAT_COLUMNS
+        return MaskComponent(self._values[i], self._values[i + 1], self._values[i + 2],
+                             self._values[i + 3], self._values[i + 4], self._values[i + 5],
+                             self._values[i + 6])
+
+
+def _root(components: list[int], label: int) -> int:
+    while components[label] != label:
+        parent: int = components[label]
+        components[label] = components[parent]
+        label = parent
+    return label
+
+
+def _merge(components: list[int], a: int, b: int) -> int:
+    other: int = _root(components, b)
+    if other == a:
+        return a
+    first: int = min(a, other)
+    last: int = max(a, other)
+    components[last] = first
+    components[first + 1] = min(components[first + 1], components[last + 1])
+    components[first + 2] = min(components[first + 2], components[last + 2])
+    components[first + 3] = max(components[first + 3], components[last + 3])
+    components[first + 4] = max(components[first + 4], components[last + 4])
+    components[first + 5] += components[last + 5]
+    components[first + 6] += components[last + 6]
+    components[first + 7] += components[last + 7]
+    return first
+
+
+def _add_run(components: list[int], label: int, next_label: int, x: int, y: int, end: int) -> int:
+    area: int = end - x
+    sum_x: int = area * (x + end - 1) // 2
+    sum_y: int = area * y
+    if label < 0:
+        label = next_label
+        if label == len(components):
+            components.resize(max(256, label * 2))
+        components[label] = label
+        components[label + 1] = x
+        components[label + 2] = y
+        components[label + 3] = end
+        components[label + 4] = y + 1
+        components[label + 5] = area
+        components[label + 6] = sum_x
+        components[label + 7] = sum_y
+    else:
+        components[label + 1] = min(components[label + 1], x)
+        components[label + 3] = max(components[label + 3], end)
+        components[label + 4] = y + 1
+        components[label + 5] += area
+        components[label + 6] += sum_x
+        components[label + 7] += sum_y
+    return label
+
+
+class _MaskScan:
+    runs: list[int]
+    components: list[int]
+    next_label: int
+    previous: int
+    previous_end: int
+    current: int
+    row_slots: int
+    diagonal: int
+
+    def __init__(self, width: int, diagonal: int) -> None:
+        # The frontier holds triples (left, exclusive right, label) for two rows.
+        self.row_slots = ((width + 1) // 2) * 3
+        self.runs = []
+        self.runs.resize(self.row_slots * 2)
+        self.components = []
+        self.next_label = 0
+        self.previous = 0
+        self.previous_end = 0
+        self.current = self.row_slots
+        self.diagonal = diagonal
+
+    def add_row(self, runs: list[int], components: list[int], used: int, y: int) -> None:
+        cursor: int = self.previous
+        previous_end: int = self.previous_end
+        diagonal: int = self.diagonal
+        next_label: int = self.next_label
+        for run in range(self.current, used, 3):
+            x: int = runs[run]
+            end: int = runs[run + 1]
+            while cursor < previous_end and runs[cursor + 1] <= x - diagonal:
+                cursor += 3
+            label: int = -1
+            contact: int = cursor
+            while contact < previous_end and runs[contact] < end + diagonal:
+                above: int = runs[contact + 2]
+                if label < 0:
+                    label = _root(components, above)
+                else:
+                    label = _merge(components, label, above)
+                contact += 3
+            runs[run + 2] = _add_run(components, label, next_label, x, y, end)
+            if label < 0:
+                next_label += _RECORD
+        self.next_label = next_label
+        self.previous = self.current
+        self.previous_end = used
+        self.current = self.row_slots - self.current
+
+    def result(self, components: list[int], min_area: int) -> MaskComponents:
+        count: int = 0
+        for i in range(0, self.next_label, _RECORD):
+            if components[i] == i and components[i + 5] >= min_area:
+                count += 1
+        result: MaskComponents = MaskComponents(count)
+        slot: int = 0
+        for i in range(0, self.next_label, _RECORD):
+            if components[i] == i and components[i + 5] >= min_area:
+                left: int = components[i + 1]
+                top: int = components[i + 2]
+                result._values[slot] = left
+                result._values[slot + 1] = top
+                result._values[slot + 2] = components[i + 3] - left
+                result._values[slot + 3] = components[i + 4] - top
+                result._values[slot + 4] = components[i + 5]
+                result._values[slot + 5] = components[i + 6]
+                result._values[slot + 6] = components[i + 7]
+                slot += _STAT_COLUMNS
+        return result
+
+
+def _scan_checked(data: bytearray, runs: list[int], components: list[int], scan: _MaskScan,
+                  width: int, height: int, stride: int, min_area: int) -> MaskComponents:
+    for y in range(height):
+        row: int = y * stride
+        used: int = scan.current
+        end: int = 0
+        while end < width:
+            while end < width and data[row + end] == u8(0):
+                end += 1
+            if end == width:
+                break
+            start: int = end
+            end += 1
+            while end < width and data[row + end] != u8(0):
+                end += 1
+            runs[used] = start
+            runs[used + 1] = end
+            used += 3
+        scan.add_row(runs, components, used, y)
+    return scan.result(components, min_area)
+
+
+def _check_mask(length: int, width: int, height: int, stride: int, connectivity: int, min_area: int) -> int:
+    _plane_row_bytes(length, width, height, stride, 1)
+    if width > _MAX_SAMPLES // height or width > 1048576:
+        raise ValueError("mask shape exceeds component limits")
+    if (connectivity != 4 and connectivity != 8) or min_area < 1:
+        raise ValueError("invalid component connectivity or minimum area")
+    return int(connectivity == 8)
+
+
+def component_stats_gray8(data: bytearray, width: int, height: int, stride: int,
+                          connectivity: int = 8, min_area: int = 1) -> MaskComponents:
+    """Return component statistics in first-pixel raster order for a checked Gray8 mask.
+
+    Zero is background. Any nonzero sample belongs to the foreground. The
+    input must contain all padded rows. Coordinate sums give exact centroids
+    by division by area. The input is borrowed and never modified.
+    """
+    diagonal: int = _check_mask(len(data), width, height, stride, connectivity, min_area)
+    scan: _MaskScan = _MaskScan(width, diagonal)
+    return _scan_checked(data, scan.runs, scan.components, scan, width, height, stride, min_area)

@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from ._components import MaskComponents, _MaskScan, _check_mask
+
+
+_LOW_BITS: int = 0x7f7f7f7f7f7f7f7f
+_ONES: int = 0x0101010101010101
+_HIGH_BITS: int = -9187201950435737472
+
+
+def _run_end(row: int, at: int, width: int, foreground: bool) -> int:
+    while at < width:
+        if at <= width - 8:
+            word: int = mem.read_u64(row + at)
+            if not foreground:
+                if word == 0:
+                    at += 8
+                    continue
+            # A zero byte always sets a bit in this test. A borrow can set
+            # additional bits, which only causes an extra scalar check.
+            elif (((word & _LOW_BITS) - _ONES) & ~word & _HIGH_BITS) == 0:
+                at += 8
+                continue
+        if (mem.read_u8(row + at) != 0) != foreground:
+            break
+        at += 1
+    return at
+
+
+def _scan_packed(address: int, runs: list[int], components: list[int], scan: _MaskScan,
+                 width: int, height: int, stride: int, min_area: int) -> MaskComponents:
+    for y in range(height):
+        row: int = address + y * stride
+        used: int = scan.current
+        end: int = 0
+        while end < width:
+            x: int = _run_end(row, end, width, False)
+            if x == width:
+                break
+            end = _run_end(row, x + 1, width, True)
+            runs[used] = x
+            runs[used + 1] = end
+            used += 3
+        scan.add_row(runs, components, used, y)
+    return scan.result(components, min_area)
+
+
+def component_stats_gray8_packed(address: int, length: int, width: int, height: int, stride: int,
+                                 connectivity: int = 8, min_area: int = 1) -> MaskComponents:
+    """Scan a borrowed native buffer containing exactly one byte per mask sample.
+
+    The address must reference at least length readable bytes for the whole
+    call. The caller retains ownership. Shape and options match
+    component_stats_gray8. Requires the compiler's native mem support.
+    """
+    diagonal: int = _check_mask(length, width, height, stride, connectivity, min_area)
+    if address == 0:
+        raise ValueError("mask buffer address is null")
+    scan: _MaskScan = _MaskScan(width, diagonal)
+    return _scan_packed(address, scan.runs, scan.components, scan, width, height, stride, min_area)
