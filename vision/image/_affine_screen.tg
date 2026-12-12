@@ -68,24 +68,24 @@ def _screen_seed(image: bytearray, width: int, height: int, stride: int, needle:
     tolerance: int = anchors.span * 3
     for y in range(height - template.height + 1):
         row: int = y * stride
+        low: int = row + anchors.low
+        high: int = row + anchors.high
+        probe: int = row + anchors.check
         for x in range(width - template.width + 1):
+            base: int = int(image[low + x])
+            scale: int = int(image[high + x]) - base
+            if scale <= 0 or (int(image[probe + x]) - base) * anchors.span != anchors.delta * scale:
+                continue
             at: int = row + x
-            base: int = int(image[at + anchors.low])
-            scale: int = int(image[at + anchors.high]) - base
-            if scale <= 0:
-                continue
-            first: int = (int(image[at + anchors.check]) - base) * anchors.span - anchors.delta * scale
-            if abs(first) > tolerance:
-                continue
-            second: int = (int(image[at + anchors.check2]) - base) * anchors.span - anchors.delta2 * scale
-            if first == 0 and second == 0:
-                if _confirms(image, at, stride, needle, template.width, template.height, template.stride, anchors, base, scale):
-                    return _ScreenSeed(at, 1.0, True)
-            if budget > 0 and abs(second) <= tolerance:
-                score: float = template.score(image, at, stride, needle)
-                if score >= floor:
-                    return _ScreenSeed(at, score)
-                budget -= 1
+            if _confirms(image, at, stride, needle, template.width, template.height, template.stride, anchors, base, scale):
+                return _ScreenSeed(at, 1.0, True)
+            if budget > 0:
+                residual: int = (int(image[at + anchors.check2]) - base) * anchors.span - anchors.delta2 * scale
+                if abs(residual) <= tolerance:
+                    score: float = template.score(image, at, stride, needle)
+                    if score >= floor:
+                        return _ScreenSeed(at, score)
+                    budget -= 1
     return _ScreenSeed(-1, -1.0)
 
 
