@@ -24,6 +24,14 @@ def _check() -> None:
     assert second.area == 1 and second.sum_x == 1 and second.sum_y == 1
     filtered: MaskComponents = component_stats_gray8(mask, 4, 3, 5, 4, 2)
     assert filtered.count == 0
+    high: MaskComponents = component_stats_gray8(mask, 4, 3, 5, threshold=130)
+    assert high.count == 1
+    only_high: MaskComponent = high.at(0)
+    assert only_high.x == 1 and only_high.y == 1 and only_high.area == 1
+    full: MaskComponents = component_stats_gray8(mask, 4, 3, 5, threshold=0)
+    assert full.count == 1
+    all_pixels: MaskComponent = full.at(0)
+    assert all_pixels.area == 12 and all_pixels.sum_x == 18 and all_pixels.sum_y == 12
     print("PASS portable Gray8 mask component statistics")
 
 

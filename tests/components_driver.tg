@@ -13,6 +13,14 @@ def _invalid_inputs() -> None:
     except ValueError:
         rejected += 1
     try:
+        bad_threshold: MaskComponents = component_stats_gray8(data, 2, 2, 2, threshold=-1)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_packed_threshold: MaskComponents = component_stats_gray8_packed(1, 4, 2, 2, 2, threshold=256)
+    except ValueError:
+        rejected += 1
+    try:
         bad_connectivity: MaskComponents = component_stats_gray8(data, 2, 2, 2, 6)
     except ValueError:
         rejected += 1
@@ -37,7 +45,7 @@ def _invalid_inputs() -> None:
         invalid_index: MaskComponent = valid.at(0)
     except ValueError:
         rejected += 1
-    assert rejected == 7
+    assert rejected == 9
 
 
 def _print_runs(components: MaskComponents) -> None:
@@ -60,7 +68,7 @@ def _run(args: list[str]) -> None:
     if args[len(args) - 1] == "check":
         _invalid_inputs()
         return
-    at: int = len(args) - 6
+    at: int = len(args) - 7
     raw: list[int] = fs.read_bytes(args[at])
     data: bytearray = bytearray(len(raw))
     for i in range(len(raw)):
@@ -70,12 +78,13 @@ def _run(args: list[str]) -> None:
     stride: int = int(args[at + 3])
     connectivity: int = int(args[at + 4])
     min_area: int = int(args[at + 5])
-    checked: MaskComponents = component_stats_gray8(data, width, height, stride, connectivity, min_area)
+    threshold: int = int(args[at + 6])
+    checked: MaskComponents = component_stats_gray8(data, width, height, stride, connectivity, min_area, threshold)
     packed: int = mem.alloc(len(raw) + 1)
     try:
         mem.write_u8s(packed + 1, raw, 0, len(raw))
         direct: MaskComponents = component_stats_gray8_packed(
-            packed + 1, len(data), width, height, stride, connectivity, min_area)
+            packed + 1, len(data), width, height, stride, connectivity, min_area, threshold)
         _cross_check(checked, direct)
     finally:
         mem.free(packed)

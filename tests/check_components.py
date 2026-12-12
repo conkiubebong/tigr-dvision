@@ -1,10 +1,10 @@
 """Compare every mask component with flood fill and OpenCV's SAUF labeling."""
 
-from collections import deque
-from pathlib import Path
 import random
 import subprocess
 import sys
+from collections import deque
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import cv2
@@ -38,19 +38,20 @@ def flood_fill(mask, width, height, stride, connectivity, min_area):
                        len(xs), sum(xs), sum(ys))
 
 
-def compare(binary, filename, rows, padding, connectivity, min_area):
+def compare(binary, filename, rows, padding, connectivity, min_area, threshold=1):
     height, width = len(rows), len(rows[0])
     stride = width + padding
     raw = bytes(value for row in rows for value in (*row, *([254] * padding)))
     filename.write_bytes(raw)
     run = subprocess.check_output(
         [binary, str(filename), str(width), str(height), str(stride),
-         str(connectivity), str(min_area)], text=True,
+         str(connectivity), str(min_area), str(threshold)], text=True,
     )
     actual = [tuple(map(int, line.split())) for line in run.splitlines()]
-    expected = list(flood_fill(raw, width, height, stride, connectivity, min_area))
+    classified = bytes(value >= threshold for value in raw)
+    expected = list(flood_fill(classified, width, height, stride, connectivity, min_area))
     assert actual == expected, (width, height, padding, connectivity, min_area, actual, expected)
-    mask = np.ndarray((height, width), dtype=np.uint8, buffer=raw, strides=(stride, 1))
+    mask = np.ndarray((height, width), dtype=np.uint8, buffer=classified, strides=(stride, 1))
     _, _, stats, centroids = cv2.connectedComponentsWithStatsWithAlgorithm(
         mask, connectivity, cv2.CV_32S, cv2.CCL_SAUF,
     )
@@ -92,7 +93,18 @@ def main():
             for connectivity in (4, 8):
                 for min_area in (1, 3):
                     compare(binary, filename, rows, padding, connectivity, min_area)
-    print(f"PASS {len(cases) * 4} mask cases against flood fill and OpenCV")
+        # Test every threshold against both sides of its inclusive boundary,
+        # long homogeneous runs, mixed lanes and an incomplete final word.
+        for threshold in range(256):
+            below = max(0, threshold - 1)
+            above = min(255, threshold + 1)
+            rows = [
+                [below] * 10 + [threshold] * 15 + [above] * 9 + [below] * 5,
+                [threshold] * 9 + [below, 255, below, 0, above, below, threshold, 0] * 3 + [below] * 6,
+                [rng.randrange(256) for _ in range(39)],
+            ]
+            compare(binary, filename, rows, threshold % 9, 4 + (threshold % 2) * 4, 1, threshold)
+    print(f"PASS {len(cases) * 4 + 256} mask cases against flood fill and OpenCV")
 
 
 if __name__ == "__main__":

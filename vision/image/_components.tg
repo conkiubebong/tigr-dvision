@@ -76,7 +76,7 @@ def _merge(components: list[int], a: int, b: int) -> int:
 
 def _add_run(components: list[int], label: int, next_label: int, x: int, y: int, end: int) -> int:
     area: int = end - x
-    sum_x: int = area * (x + end - 1) // 2
+    sum_x: int = (area * (x + end - 1)) >> 1
     sum_y: int = area * y
     if label < 0:
         label = next_label
@@ -172,19 +172,19 @@ class _MaskScan:
 
 
 def _scan_checked(data: bytearray, runs: list[int], components: list[int], scan: _MaskScan,
-                  width: int, height: int, stride: int, min_area: int) -> MaskComponents:
+                  width: int, height: int, stride: int, min_area: int, threshold: u8) -> MaskComponents:
     for y in range(height):
         row: int = y * stride
         used: int = scan.current
         end: int = 0
         while end < width:
-            while end < width and data[row + end] == u8(0):
+            while end < width and data[row + end] < threshold:
                 end += 1
             if end == width:
                 break
             start: int = end
             end += 1
-            while end < width and data[row + end] != u8(0):
+            while end < width and data[row + end] >= threshold:
                 end += 1
             runs[used] = start
             runs[used + 1] = end
@@ -193,23 +193,27 @@ def _scan_checked(data: bytearray, runs: list[int], components: list[int], scan:
     return scan.result(components, min_area)
 
 
-def _check_mask(length: int, width: int, height: int, stride: int, connectivity: int, min_area: int) -> int:
+def _check_mask(length: int, width: int, height: int, stride: int, connectivity: int,
+                min_area: int, threshold: int) -> int:
     _plane_row_bytes(length, width, height, stride, 1)
     if width > _MAX_SAMPLES // height or width > 1048576:
         raise ValueError("mask shape exceeds component limits")
     if (connectivity != 4 and connectivity != 8) or min_area < 1:
         raise ValueError("invalid component connectivity or minimum area")
+    if threshold < 0 or threshold > 255:
+        raise ValueError("component threshold must be between 0 and 255")
     return int(connectivity == 8)
 
 
 def component_stats_gray8(data: bytearray, width: int, height: int, stride: int,
-                          connectivity: int = 8, min_area: int = 1) -> MaskComponents:
+                          connectivity: int = 8, min_area: int = 1, threshold: int = 1) -> MaskComponents:
     """Return component statistics in first-pixel raster order for a checked Gray8 mask.
 
-    Zero is background. Any nonzero sample belongs to the foreground. The
-    input must contain all padded rows. Coordinate sums give exact centroids
-    by division by area. The input is borrowed and never modified.
+    A sample is foreground if it is at least threshold (0 through 255).
+    The default selects nonzero samples. The input must contain all padded
+    rows. Coordinate sums give exact centroids by division by area. The
+    input is borrowed and never modified.
     """
-    diagonal: int = _check_mask(len(data), width, height, stride, connectivity, min_area)
+    diagonal: int = _check_mask(len(data), width, height, stride, connectivity, min_area, threshold)
     scan: _MaskScan = _MaskScan(width, diagonal)
-    return _scan_checked(data, scan.runs, scan.components, scan, width, height, stride, min_area)
+    return _scan_checked(data, scan.runs, scan.components, scan, width, height, stride, min_area, u8(threshold))

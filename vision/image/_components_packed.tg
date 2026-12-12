@@ -8,36 +8,69 @@ _ONES: int = 0x0101010101010101
 _HIGH_BITS: int = -9187201950435737472
 
 
-def _run_end(row: int, at: int, width: int, foreground: bool) -> int:
-    while at < width:
-        if at <= width - 8:
-            word: int = mem.read_u64(row + at)
+def _binary_run_end(row: int, x: int, width: int, foreground: bool) -> int:
+    while x < width:
+        if x <= width - 8:
+            word: int = mem.read_u64(row + x)
             if not foreground:
                 if word == 0:
-                    at += 8
+                    x += 8
                     continue
-            # A zero byte always sets a bit in this test. A borrow can set
-            # additional bits, which only causes an extra scalar check.
+            # A borrow can flag an extra byte, which only forces a scalar check.
             elif (((word & _LOW_BITS) - _ONES) & ~word & _HIGH_BITS) == 0:
-                at += 8
+                x += 8
                 continue
-        if (mem.read_u8(row + at) != 0) != foreground:
+        if (mem.read_u8(row + x) != 0) != foreground:
             break
-        at += 1
-    return at
+        x += 1
+    return x
+
+
+def _run_end(row: int, x: int, width: int, threshold: int, low_threshold: i64,
+             combine: int, foreground: int) -> int:
+    while x <= width - 8:
+        word: int = mem.read_u64(row + x)
+        selected: int = word & _HIGH_BITS
+        if threshold != 128:
+            # Set all high bits so there is no borrow between byte lanes.
+            # The signed word can wrap without changing the lane comparisons.
+            guarded: i64 = i64((word & _LOW_BITS) | _HIGH_BITS)
+            low_ge: int = int(guarded.wrapping_sub(low_threshold))
+            # Either high bit suffices below 128. Both are needed above 128.
+            selected = (((low_ge ^ combine) | (word ^ combine)) ^ combine) & _HIGH_BITS
+        # The earliest differing sample in a little-endian word marks the end
+        # of the run. A whole word with no difference can be skipped.
+        changed: int = selected ^ foreground
+        if changed != 0:
+            return x + (int(i64(changed).trailing_zeros()) >> 3)
+        x += 8
+    while x < width and (mem.read_u8(row + x) >= threshold) == (foreground != 0):
+        x += 1
+    return x
 
 
 def _scan_packed(address: int, runs: list[int], components: list[int], scan: _MaskScan,
-                 width: int, height: int, stride: int, min_area: int) -> MaskComponents:
+                 width: int, height: int, stride: int, min_area: int, threshold: int) -> MaskComponents:
+    low_threshold: i64 = i64((threshold & 127) * _ONES)
+    combine: int = 0
+    if threshold >= 128:
+        combine = _HIGH_BITS
     for y in range(height):
         row: int = address + y * stride
         used: int = scan.current
         end: int = 0
         while end < width:
-            x: int = _run_end(row, end, width, False)
+            x: int = width
+            if threshold == 1:
+                x = _binary_run_end(row, end, width, False)
+            else:
+                x = _run_end(row, end, width, threshold, low_threshold, combine, 0)
             if x == width:
                 break
-            end = _run_end(row, x + 1, width, True)
+            if threshold == 1:
+                end = _binary_run_end(row, x + 1, width, True)
+            else:
+                end = _run_end(row, x + 1, width, threshold, low_threshold, combine, _HIGH_BITS)
             runs[used] = x
             runs[used + 1] = end
             used += 3
@@ -46,15 +79,16 @@ def _scan_packed(address: int, runs: list[int], components: list[int], scan: _Ma
 
 
 def component_stats_gray8_packed(address: int, length: int, width: int, height: int, stride: int,
-                                 connectivity: int = 8, min_area: int = 1) -> MaskComponents:
+                                 connectivity: int = 8, min_area: int = 1, threshold: int = 1) -> MaskComponents:
     """Scan a borrowed native buffer containing exactly one byte per mask sample.
 
     The address must reference at least length readable bytes for the whole
-    call. The caller retains ownership. Shape and options match
-    component_stats_gray8. Requires the compiler's native mem support.
+    call. The caller retains ownership. Shape and options, including the
+    inclusive foreground threshold, match component_stats_gray8. Requires
+    the compiler's native mem support.
     """
-    diagonal: int = _check_mask(length, width, height, stride, connectivity, min_area)
+    diagonal: int = _check_mask(length, width, height, stride, connectivity, min_area, threshold)
     if address == 0:
         raise ValueError("mask buffer address is null")
     scan: _MaskScan = _MaskScan(width, diagonal)
-    return _scan_packed(address, scan.runs, scan.components, scan, width, height, stride, min_area)
+    return _scan_packed(address, scan.runs, scan.components, scan, width, height, stride, min_area, threshold)
