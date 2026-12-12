@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import sys
+from vision import MatrixF64, dot_f64, matmul_f64, matrix_f64, transpose_f64
+
+
+def _sequence(count: int, offset: int) -> list[float]:
+    result: list[float] = []
+    result.resize(count)
+    for i in range(count):
+        result[i] = float((i * 71 + offset) % 101 - 50) / 128.0
+    return result
+
+
+def _matrix(rows: int, cols: int, marker: int) -> MatrixF64:
+    values: list[float] = _sequence(rows * cols, marker)
+    return matrix_f64(rows, cols, values)
+
+
+def _checks() -> None:
+    a: list[float] = [1.0, 2.0, -3.0, 4.0, 5.0]
+    b: list[float] = [-2.0, 3.0, 8.0, 4.0, 1.0]
+    assert dot_f64(a, b) == 1.0
+    original: MatrixF64 = _matrix(2, 3, 19)
+    swapped: MatrixF64 = transpose_f64(original)
+    assert swapped.rows == 3 and swapped.cols == 2
+    assert swapped.at(2, 1) == original.at(1, 2)
+    empty: MatrixF64 = MatrixF64(0, 1)
+    left: MatrixF64 = MatrixF64(2, 0)
+    right: MatrixF64 = matmul_f64(left, empty)
+    assert right.rows == 2 and right.cols == 1 and right.at(1, 0) == 0.0
+    rejected: bool = False
+    try:
+        broken: MatrixF64 = matmul_f64(empty, original)
+    except ValueError:
+        rejected = True
+    assert rejected
+
+
+def _run(args: list[str]) -> None:
+    mode: str = args[len(args) - 1]
+    if mode == "check":
+        _checks()
+        return
+    start: int = len(args) - 5
+    left: MatrixF64 = _matrix(int(args[start]), int(args[start + 1]), 19)
+    right: MatrixF64 = _matrix(int(args[start + 1]), int(args[start + 2]), 31)
+    rounds: int = int(args[start + 3])
+    for i in range(rounds):
+        result: MatrixF64 = matmul_f64(left, right)
+        if mode == "full":
+            for value in result.values:
+                print(int(value * 16384.0))
+        elif result.rows > 0 and result.cols > 0:
+            print(int(result.at(result.rows - 1, result.cols - 1) * 16384.0))
+
+
+_run(sys.argv)

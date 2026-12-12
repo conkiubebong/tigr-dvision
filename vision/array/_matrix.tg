@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+_MAX_ELEMENTS: int = 134217728
+_PANEL_ROWS: int = 128
+_PANEL_COLS: int = 32
+
+
+def _count(rows: int, cols: int) -> int:
+    if rows < 0 or cols < 0 or rows > _MAX_ELEMENTS or cols > _MAX_ELEMENTS:
+        raise ValueError("invalid matrix dimensions")
+    if cols > 0 and rows > _MAX_ELEMENTS // cols:
+        raise ValueError("matrix element budget exceeded")
+    return rows * cols
+
+
+class MatrixF64:
+    """Owned, contiguous row-major double-precision matrix."""
+    rows: int
+    cols: int
+    values: list[float]
+
+    def __init__(self, rows: int, cols: int) -> None:
+        self.rows = rows
+        self.cols = cols
+        self.values = []
+        count: int = _count(rows, cols)
+        self.values.resize(count)
+
+    def at(self, row: int, col: int) -> float:
+        """Read one element by its zero-based row and column."""
+        if row < 0 or row >= self.rows or col < 0 or col >= self.cols:
+            raise ValueError("matrix index is outside its dimensions")
+        return self.values[row * self.cols + col]
+
+
+def matrix_f64(rows: int, cols: int, values: list[float]) -> MatrixF64:
+    """Copy exactly rows times cols borrowed values into a new matrix."""
+    count: int = _count(rows, cols)
+    if len(values) != count:
+        raise ValueError("matrix storage does not match its dimensions")
+    result: MatrixF64 = MatrixF64(rows, cols)
+    result.values.copy_from(values, 0, 0, count)
+    return result
+
+
+def _check(matrix: MatrixF64) -> None:
+    if len(matrix.values) != _count(matrix.rows, matrix.cols):
+        raise ValueError("matrix storage does not match its dimensions")
+
+
+def transpose_f64(source: MatrixF64) -> MatrixF64:
+    """Return an independently owned transpose."""
+    _check(source)
+    result: MatrixF64 = MatrixF64(source.cols, source.rows)
+    for y0 in range(0, source.rows, _PANEL_COLS):
+        for x0 in range(0, source.cols, _PANEL_COLS):
+            for y in range(y0, min(y0 + _PANEL_COLS, source.rows)):
+                start: int = y * source.cols
+                for x in range(x0, min(x0 + _PANEL_COLS, source.cols)):
+                    result.values[x * source.rows + y] = source.values[start + x]
+    return result
+
+
+def dot_f64(left: list[float], right: list[float]) -> float:
+    """Return a vector dot product. The borrowed vectors must have equal length."""
+    if len(left) != len(right):
+        raise ValueError("vector lengths differ")
+    a: float = 0.0
+    b: float = 0.0
+    c: float = 0.0
+    d: float = 0.0
+    end: int = len(left) & -4
+    for i in range(0, end, 4):
+        a += left[i] * right[i]
+        b += left[i + 1] * right[i + 1]
+        c += left[i + 2] * right[i + 2]
+        d += left[i + 3] * right[i + 3]
+    total: float = (a + b) + (c + d)
+    for i in range(end, len(left)):
+        total += left[i] * right[i]
+    return total
+
+
+def _pack_panel(right: MatrixF64, scratch: list[float], col: int, inner: int, width: int, depth: int) -> None:
+    for k in range(depth):
+        scratch.copy_from(right.values, (inner + k) * right.cols + col, k * width, width)
+
+
+def _multiply_row(left: list[float], out: list[float], panel: list[float], a: int, c: int,
+                   count: int, depth: int) -> None:
+    end: int = count & -4
+    for col in range(0, end, 4):
+        c0: float = out[c + col]
+        c1: float = out[c + col + 1]
+        c2: float = out[c + col + 2]
+        c3: float = out[c + col + 3]
+        b: int = col
+        for k in range(depth):
+            value: float = left[a + k]
+            c0 += value * panel[b]
+            c1 += value * panel[b + 1]
+            c2 += value * panel[b + 2]
+            c3 += value * panel[b + 3]
+            b += count
+        out[c + col] = c0
+        out[c + col + 1] = c1
+        out[c + col + 2] = c2
+        out[c + col + 3] = c3
+    for col in range(end, count):
+        total: float = out[c + col]
+        b2: int = col
+        for k in range(depth):
+            total += left[a + k] * panel[b2]
+            b2 += count
+        out[c + col] = total
+
+
+def matmul_f64(left: MatrixF64, right: MatrixF64) -> MatrixF64:
+    """Multiply compatible matrices with a reusable cache-sized right panel.
+
+    The output is independently owned. Includes zero-size matrix products.
+    Invalid storage or incompatible dimensions raises ValueError.
+    """
+    _check(left)
+    _check(right)
+    if left.cols != right.rows:
+        raise ValueError("matrix multiplication dimensions differ")
+    result: MatrixF64 = MatrixF64(left.rows, right.cols)
+    if left.rows == 0 or right.cols == 0 or left.cols == 0:
+        return result
+    panel: list[float] = []
+    panel.resize(min(left.cols, _PANEL_ROWS) * min(right.cols, _PANEL_COLS))
+    for col in range(0, right.cols, _PANEL_COLS):
+        width: int = min(_PANEL_COLS, right.cols - col)
+        for inner in range(0, left.cols, _PANEL_ROWS):
+            depth: int = min(_PANEL_ROWS, left.cols - inner)
+            _pack_panel(right, panel, col, inner, width, depth)
+            for row in range(left.rows):
+                _multiply_row(left.values, result.values, panel, row * left.cols + inner,
+                              row * right.cols + col, width, depth)
+    return result

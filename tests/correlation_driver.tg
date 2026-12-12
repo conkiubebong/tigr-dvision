@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from vision.image import CorrelationMatch, match_template_gray8
+
+
+def _load(path: str) -> bytearray:
+    raw: list[int] = fs.read_bytes(path)
+    data: bytearray = bytearray(len(raw))
+    for i in range(len(raw)):
+        data[i] = u8(raw[i])
+    return data
+
+
+def _run(args: list[str]) -> None:
+    first: int = len(args) - 11
+    assert first >= 0
+    image: bytearray = _load(args[first])
+    needle: bytearray = _load(args[first + 4])
+    hits: list[CorrelationMatch] = match_template_gray8(image, int(args[first + 1]), int(args[first + 2]),
+                                int(args[first + 3]), needle, int(args[first + 5]), int(args[first + 6]),
+                                int(args[first + 7]), float(args[first + 8]), args[first + 9] == "all", float(args[first + 10]))
+    for hit in hits:
+        print(hit.x, hit.y, int(hit.score * 1000000.0 + 0.5))
+
+
+_run(sys.argv)

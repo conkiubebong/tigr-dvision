@@ -1,0 +1,7 @@
+{
+  "name": "tigr-vision",
+  "description": "Native numerical arrays and computer vision kernels for Tigr",
+  "imports": ["vision"],
+  "verified_targets": [],
+  "versions": {}
+}
