@@ -8,22 +8,18 @@ _ROUND: int = 0x0002000200020002
 _ADDRESS_LIMIT: int = 0x7fffffffffffffff
 
 
-def _half_word(a: int, b: int) -> int:
-    # Each horizontal pair accumulates in its 16-bit lane, below 1024.
-    even: i64 = i64(a & _LANES).wrapping_add(i64(b & _LANES))
-    odd: i64 = i64((a >> 8) & _LANES).wrapping_add(i64((b >> 8) & _LANES))
-    biased: int = int(even.wrapping_add(odd).wrapping_add(i64(_ROUND)))
-    avg: int = (biased >> 2) & _LANES
-    adjacent: int = (avg | (avg >> 8)) & 0x0000ffff0000ffff
-    return (adjacent | (adjacent >> 16)) & 0xffffffff
-
-
 def _half_gray8_row(top: i64, bottom: i64, out: i64, width: int) -> None:
     bulk: int = width & -4
     for _ in range(0, bulk, 4):
         upper: int = mem.read_u64(int(top))
         lower: int = mem.read_u64(int(bottom))
-        mem.write_u32(int(out), _half_word(upper, lower))
+        # Each horizontal pair accumulates in its 16-bit lane, below 1024.
+        even: i64 = i64(upper & _LANES).wrapping_add(i64(lower & _LANES))
+        odd: i64 = i64((upper >> 8) & _LANES).wrapping_add(i64((lower >> 8) & _LANES))
+        biased: int = int(even.wrapping_add(odd).wrapping_add(i64(_ROUND)))
+        avg: int = (biased >> 2) & _LANES
+        adjacent: int = (avg | (avg >> 8)) & 0x0000ffff0000ffff
+        mem.write_u32(int(out), (adjacent | (adjacent >> 16)) & 0xffffffff)
         top = top.wrapping_add(i64(8))
         bottom = bottom.wrapping_add(i64(8))
         out = out.wrapping_add(i64(4))
