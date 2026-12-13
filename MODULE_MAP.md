@@ -17,6 +17,10 @@
 | vision/image/_affine_peak.tg | Integer test for perfect normalized correlation in best-only mode |
 | vision/image/_affine_screen.tg | High-score seeding, variance bounds and exhaustive verification of remaining candidates |
 | vision/image/_match_nms.tg | Compact candidate buffers, stable score ordering and spatial suppression |
+| vision/io/_raster.tg | Packed image raster and frame or page metadata |
+| vision/io/_loader.tg | Image signatures, pixel budgets and codec dispatch |
+| vision/io/_android.tg | Raw Android screenshot pixel conversion |
+| vision/io/_codecs/ | Decoder sources with pinned provenance and license notices |
 | tests/ | Native drivers and exact NumPy, OpenCV and exhaustive scalar comparisons |
 
 The image contrast kernel uses the array histogram and rank query. Tigr-DaoMaiVison

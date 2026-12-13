@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+
+MAX_IMAGE_PIXELS: int = 16777216
+
+
+class _RasterMetadata:
+    index: int
+    delay_cs: int
+    repeat_count: int
+    orientation: int
+
+    def __init__(self, index: int, delay_cs: int, repeat_count: int, orientation: int) -> None:
+        self.index = index
+        self.delay_cs = delay_cs
+        self.repeat_count = repeat_count
+        self.orientation = orientation
+
+
+class ImageRaster:
+    """Packed unsigned Gray, GrayAlpha, RGB or straight-alpha RGBA samples."""
+
+    format: str
+    width: int
+    height: int
+    channels: int
+    sample_depth: int
+    stride: int
+    pixels: list[u8]
+    _metadata: _RasterMetadata
+
+    def __init__(self, format: str, width: int, height: int, channels: int, depth: int,
+                 pixels: list[u8], index: int = 0, delay_cs: int = 0, repeat_count: int = -1,
+                 orientation: int = 1) -> None:
+        if width < 1 or height < 1 or channels < 1 or channels > 4 or (depth != 8 and depth != 16):
+            raise ValueError("invalid image raster geometry")
+        sample_bytes: int = depth // 8
+        if width > len(pixels) // height // channels // sample_bytes:
+            raise ValueError("short image raster buffer")
+        stride: int = width * channels * sample_bytes
+        if stride * height != len(pixels):
+            raise ValueError("image raster buffer does not match its geometry")
+        self.format = format
+        self.width = width
+        self.height = height
+        self.channels = channels
+        self.sample_depth = depth
+        self.stride = stride
+        self.pixels = pixels
+        self._metadata = _RasterMetadata(index, delay_cs, repeat_count, orientation)
+
+    @property
+    def index(self) -> int:
+        return self._metadata.index
+
+    @property
+    def delay_cs(self) -> int:
+        return self._metadata.delay_cs
+
+    @property
+    def repeat_count(self) -> int:
+        return self._metadata.repeat_count
+
+    @property
+    def orientation(self) -> int:
+        return self._metadata.orientation

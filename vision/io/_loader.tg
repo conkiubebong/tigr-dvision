@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+
+from ._raster import ImageRaster, MAX_IMAGE_PIXELS
+from ._codecs.bmp import BmpInfo, has_bmp_signature
+from ._codecs.bmp._decode import _decode_bmp_pixels
+from ._codecs.gif import GifDecoder
+from ._codecs.jpeg import JpegImage, jpeg_decode
+from ._codecs.png import PngImage, _has_png_signature, decode_png_bounded
+from ._codecs.tiff import TiffImage, decode_tiff
+
+
+def _is_gif(data: list[int]) -> bool:
+    return (len(data) >= 6 and data[0] == 71 and data[1] == 73 and data[2] == 70
+            and data[3] == 56 and (data[4] == 55 or data[4] == 57) and data[5] == 97)
+
+
+def _is_tiff(data: list[int]) -> bool:
+    if len(data) < 4:
+        return False
+    return ((data[0] == 73 and data[1] == 73 and (data[2] == 42 or data[2] == 43) and data[3] == 0)
+            or (data[0] == 77 and data[1] == 77 and data[2] == 0 and (data[3] == 42 or data[3] == 43)))
+
+
+def _gif(data: list[int], index: int, max_pixels: int) -> ImageRaster:
+    decoder: GifDecoder = GifDecoder(data, max_pixels)
+    for prior in range(index):
+        if not decoder.skip_frame(data):
+            raise ValueError("GIF frame index is outside the animation")
+    width: int = decoder.info.width
+    height: int = decoder.info.height
+    packed: bytearray = bytearray(width * height * 4)
+    if not decoder.read_frame(data, packed):
+        raise ValueError("GIF frame index is outside the animation")
+    return ImageRaster("GIF", width, height, 4, 8, packed, index, decoder.delay_cs, decoder.repeat_count)
+
+
+def _copy_pixels(source: bytearray) -> bytearray:
+    # A decoder owns its packed buffer. Give the public raster separate storage.
+    pixels: bytearray = bytearray(len(source))
+    pixels.copy_from(source)
+    return pixels
+
+
+def _decode_octets(data: list[int], index: int, max_pixels: int) -> ImageRaster:
+    if index < 0 or max_pixels < 1:
+        raise ValueError("invalid image index or pixel budget")
+    if _is_gif(data):
+        return _gif(data, index, max_pixels)
+    if _is_tiff(data):
+        tiff: TiffImage = decode_tiff(data, index, max_pixels)
+        tiff_pixels: bytearray = _copy_pixels(tiff.pixels)
+        return ImageRaster("TIFF", tiff.info.width, tiff.info.height, tiff.channels, tiff.sample_depth,
+                           tiff_pixels, index, orientation=tiff.info.orientation)
+    if index != 0:
+        raise ValueError("this image codec uses index zero")
+    if _has_png_signature(data):
+        png: PngImage = decode_png_bounded(data, max_pixels)
+        if png.error != 0:
+            raise ValueError("invalid PNG or PNG exceeds the pixel budget")
+        png_pixels: bytearray = _copy_pixels(png.pixels)
+        return ImageRaster("PNG", png.width, png.height, png.bpp // (png.sample_depth // 8),
+                           png.sample_depth, png_pixels)
+    if has_bmp_signature(data):
+        info: BmpInfo = BmpInfo()
+        bmp_pixels: bytearray = _decode_bmp_pixels(data, info, max_pixels)
+        return ImageRaster("BMP", info.width, info.height, info.channels, 8, bmp_pixels)
+    if len(data) >= 2 and data[0] == 255 and data[1] == 216:
+        jpeg: JpegImage = jpeg_decode(data, max_pixels)
+        jpeg_pixels: bytearray = _copy_pixels(jpeg.pixels)
+        return ImageRaster("JPEG", jpeg.width, jpeg.height, jpeg.channels, 8, jpeg_pixels)
+    raise ValueError("unsupported image signature")
+
+
+def decode_image(data: list[int], index: int = 0, max_pixels: int = MAX_IMAGE_PIXELS) -> ImageRaster:
+    """Decode image octets and select a GIF frame or TIFF page by zero-based index."""
+    for value in data:
+        if value < 0 or value > 255:
+            raise ValueError("encoded image contains a non-octet")
+    return _decode_octets(data, index, max_pixels)
+
+
+def open_image(path: str, index: int = 0, max_pixels: int = MAX_IMAGE_PIXELS) -> ImageRaster:
+    """Read a local image file, identify its codec by signature and decode one raster."""
+    if index < 0 or max_pixels < 1:
+        raise ValueError("invalid image index or pixel budget")
+    data: list[int] = fs.read_bytes(path)
+    return _decode_octets(data, index, max_pixels)

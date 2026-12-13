@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from vision.io import ImageRaster, decode_image, open_image, decode_android_screencap
+
+
+def _run(args: list[str]) -> None:
+    tail: int = len(args) - 4
+    mode: str = args[tail]
+    path: str = args[tail + 1]
+    index: int = int(args[tail + 2])
+    budget: int = int(args[tail + 3])
+    if mode == "repeat":
+        checksum: int = 0
+        for i in range(index):
+            frame: ImageRaster = open_image(path, max_pixels=budget)
+            checksum += int(frame.pixels[0]) + int(frame.pixels[len(frame.pixels) - 1])
+        print(checksum)
+        return
+    if mode == "octet":
+        malformed: list[int] = [255, 216, 256]
+        bad: ImageRaster = decode_image(malformed, max_pixels=budget)
+        print(bad.format)
+        return
+    image: ImageRaster
+    if mode == "open":
+        image = open_image(path, index, budget)
+    else:
+        image = _load_bytes(mode, path, index, budget)
+    print(image.format, image.width, image.height, image.channels, image.sample_depth,
+          image.stride, image.index, image.delay_cs, image.repeat_count, image.orientation)
+    for i in range(len(image.pixels)):
+        print(int(image.pixels[i]))
+
+
+def _load_bytes(mode: str, path: str, index: int, budget: int) -> ImageRaster:
+    data: list[int] = fs.read_bytes(path)
+    if mode == "android":
+        return decode_android_screencap(data, budget)
+    return decode_image(data, index, budget)
+
+
+_run(sys.argv)

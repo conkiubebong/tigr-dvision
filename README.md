@@ -1,6 +1,22 @@
 # Tigr-DaoMaiVison
 
-Tigr-DaoMaiVison is a native Tigr library for numerical arrays and computer vision. The `tigr-dvision` source package provides the import `vision` with submodules `vision.array` and `vision.image`.
+Tigr-DaoMaiVison is a native Tigr library for numerical arrays and computer vision. The `tigr-dvision` source package provides the import `vision` with submodules `vision.array`, `vision.image` and `vision.io`.
+
+## Image I/O
+
+```python
+from vision.io import ImageRaster, open_image
+
+image: ImageRaster = open_image("sample.png", max_pixels=4000000)
+print(image.width, image.height, image.channels, int(image.pixels[0]))
+```
+
+- `open_image(path, index=0, max_pixels=16777216)` detects PNG, JPEG, BMP, GIF and TIFF by signature. `decode_image(data, index=0, max_pixels=16777216)` accepts a list of octets already in memory. GIF frames and TIFF pages use zero-based indices. PNG decoding reads the default raster of an APNG.
+- `ImageRaster` owns tightly packed Gray, GrayAlpha, RGB or straight-alpha RGBA pixels in row order. `stride` is measured in bytes. `sample_depth` is 8 or 16, and 16-bit samples are stored most significant byte first. `format` gives the detected codec. `orientation` reports the TIFF tag alongside the stored orientation. GIF delay is in hundredths of a second, and `repeat_count=-1` means the file supplies no repeat value.
+- `decode_android_screencap(data, max_pixels=16777216)` accepts raw Android screenshot octets with a 12- or 16-byte header and RGBA8888, RGBX8888, RGB888, RGB565, BGRA8888 or RGBA1010102 pixels. For `adb exec-out screencap -p`, pass the PNG octets to `decode_image`.
+- Unsupported formats, invalid data and out-of-range indices raise `ValueError`. The pixel budget limits decoded dimensions. `open_image` first buffers the whole encoded file with `fs.read_bytes`, so apply any input-byte limit before passing octets to `decode_image`.
+
+The optional `vision.io` import includes the [Tigr codec source snapshots and their notices](vision/io/_codecs/README.md).
 
 ## Numerical arrays
 
@@ -119,7 +135,7 @@ Scratch space scales with row width and the number of provisional regions.
 
 ## Verification
 
-Use the pinned DaoMai compiler source used by DMIV or a compatible newer build. Install NumPy and OpenCV only to run the independent Python tests.
+Use the pinned DaoMai compiler source used by DMIV or a compatible newer build. Install NumPy, OpenCV and Pillow to run the independent Python tests.
 
 ```sh
 mkdir -p out
@@ -129,13 +145,17 @@ daomai build tests/correlation_driver.tg --release --strict --path . -o out/corr
 daomai build tests/gray8_stats_driver.tg --release --strict --path . -o out/gray8-stats-test
 daomai build tests/components_driver.tg --release --strict --path . -o out/components-test
 daomai build tests/difference_driver.tg --release --strict --path . -o out/difference-test
+daomai build tests/image_io_driver.tg --release --strict --path . -o out/image-io-test
 python3 tests/check_matrix.py out/matrix-test
 python3 tests/check_template.py out/template-test
 python3 tests/check_correlation.py out/correlation-test
 python3 tests/check_gray8_stats.py out/gray8-stats-test
 python3 tests/check_components.py out/components-test
 python3 tests/check_difference.py out/difference-test
+python3 tests/check_image_io.py out/image-io-test
 ```
+
+On Windows, build an extra image I/O driver with `--mem-stats --mem-debug` and pass it to `check_image_io.py` with `--mem-driver` to check repeated decodes for growing allocations.
 
 To verify the optional path with a compatible x64 compiler, build
 `tests/difference_simd_driver.tg` and pass that executable to the same
