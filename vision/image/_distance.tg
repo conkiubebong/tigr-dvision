@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from ._distance_grid import _chessboard, _find_site, _single_site, _taxicab_rows, _vertical_gaps
+from ._distance_squared import _squared_rows
+
+
+class DistanceWorkspace:
+    """Reusable scratch for one distance transform at a time."""
+
+    _sites: list[int]
+    _starts: list[int]
+    _costs: list[int]
+    _squared: list[int]
+    _roots: list[float]
+
+    def __init__(self) -> None:
+        self._sites = []
+        self._starts = []
+        self._costs = []
+        self._squared = []
+        self._roots = []
+
+
+def _distance_mode(metric: str) -> int:
+    if metric == "l2":
+        return 0
+    if metric == "l1":
+        return 1
+    if metric == "chessboard":
+        return 2
+    raise ValueError("distance metric must be l2, l1, or chessboard")
+
+
+def _distance_size(source: bytearray, width: int, height: int, stride: int) -> int:
+    if width < 1 or height < 1 or stride < width:
+        raise ValueError("invalid distance-map plane shape")
+    # A view may end at the final active pixel rather than at its row padding.
+    if len(source) < width or height - 1 > (len(source) - width) // stride:
+        raise ValueError("distance-map input storage is too short")
+    # Keep squared distances and parabola intersections in signed int64.
+    if width > 1073741824 or height > 1073741824:
+        raise ValueError("distance-map dimensions exceed the supported range")
+    return width * height
+
+
+def _distance_grid(source: bytearray, out: list[int], width: int, height: int,
+                   stride: int, workspace: DistanceWorkspace, mode: int,
+                   zeros_are_sites: bool) -> None:
+    site: int = _find_site(source, width, height, stride, zeros_are_sites)
+    if site >= 0:
+        _single_site(out, width, height, site, mode)
+        return
+    if site == -1:
+        for at in range(width * height):
+            out[at] = -1
+        return
+    if mode == 2:
+        _chessboard(source, out, width, height, stride, zeros_are_sites)
+        return
+    missing: int = width + height
+    _vertical_gaps(source, out, width, height, stride, missing, zeros_are_sites)
+    if mode == 1:
+        _taxicab_rows(out, width, height, missing)
+        return
+    workspace._sites.resize(width)
+    workspace._starts.resize(width)
+    workspace._costs.resize(width)
+    _squared_rows(out, width, height, workspace._sites, workspace._starts, workspace._costs)
+
+
+def distance_grid_gray8_into(source: bytearray, out: list[int], width: int, height: int,
+                            stride: int, workspace: DistanceWorkspace, metric: str = "l2",
+                            zeros_are_sites: bool = True) -> None:
+    """Write packed int64 distances, squared for l2, or -1 with no sites."""
+    size: int = _distance_size(source, width, height, stride)
+    mode: int = _distance_mode(metric)
+    if len(out) < size:
+        raise ValueError("distance output storage is too short")
+    _distance_grid(source, out, width, height, stride, workspace, mode, zeros_are_sites)
+
+
+def distance_grid_gray8(source: bytearray, width: int, height: int, stride: int,
+                       metric: str = "l2", zeros_are_sites: bool = True) -> list[int]:
+    """Return a packed plane of exact grid distances, squared for l2."""
+    size: int = _distance_size(source, width, height, stride)
+    mode: int = _distance_mode(metric)
+    out: list[int] = []
+    out.resize(size)
+    workspace: DistanceWorkspace = DistanceWorkspace()
+    _distance_grid(source, out, width, height, stride, workspace, mode, zeros_are_sites)
+    return out
+
+
+def _sqrt_distance(squared: int) -> float:
+    if squared == 0:
+        return 0.0
+    value: float = float(squared)
+    # Halve the exponent for a seed within 7%. Four refinements reach
+    # binary64 precision for normal inputs in the supported range.
+    estimate: float = __float_from_bits((__float_bits(value) >> 1) + 0x1ff8000000000000)
+    estimate = 0.5 * (estimate + value / estimate)
+    estimate = 0.5 * (estimate + value / estimate)
+    estimate = 0.5 * (estimate + value / estimate)
+    return 0.5 * (estimate + value / estimate)
+
+
+def _sqrt_plane(values: list[int], out: list[float], size: int, roots: list[float]) -> None:
+    if size >= 256 and len(roots) == 0:
+        roots.resize(256)
+        for index in range(1, 256):
+            roots[index] = _sqrt_distance(index)
+    cached: int = len(roots)
+    infinity: float = __float_from_bits(0x7ff0000000000000)
+    for at in range(size):
+        squared: int = values[at]
+        if squared < 0:
+            out[at] = infinity
+        elif squared < cached:
+            out[at] = roots[squared]
+        else:
+            out[at] = _sqrt_distance(squared)
+
+
+def _distance_float(source: bytearray, out: list[float], width: int, height: int,
+                    stride: int, workspace: DistanceWorkspace, mode: int,
+                    zeros_are_sites: bool) -> None:
+    size: int = width * height
+    workspace._squared.resize(size)
+    _distance_grid(source, workspace._squared, width, height, stride, workspace, mode, zeros_are_sites)
+    infinity: float = __float_from_bits(0x7ff0000000000000)
+    if mode == 0:
+        _sqrt_plane(workspace._squared, out, size, workspace._roots)
+    else:
+        for index in range(size):
+            value: int = workspace._squared[index]
+            out[index] = infinity if value < 0 else float(value)
+
+
+def distance_transform_gray8_into(source: bytearray, out: list[float], width: int, height: int,
+                                 stride: int, workspace: DistanceWorkspace, metric: str = "l2",
+                                 zeros_are_sites: bool = True) -> None:
+    """Write packed float64 distances. Pixels without a site receive +inf."""
+    size: int = _distance_size(source, width, height, stride)
+    mode: int = _distance_mode(metric)
+    if len(out) < size:
+        raise ValueError("distance output storage is too short")
+    _distance_float(source, out, width, height, stride, workspace, mode, zeros_are_sites)
+
+
+def distance_transform_gray8(source: bytearray, width: int, height: int, stride: int,
+                            metric: str = "l2", zeros_are_sites: bool = True) -> list[float]:
+    """Return a packed plane of float64 distances to the nearest site."""
+    size: int = _distance_size(source, width, height, stride)
+    mode: int = _distance_mode(metric)
+    out: list[float] = []
+    out.resize(size)
+    workspace: DistanceWorkspace = DistanceWorkspace()
+    _distance_float(source, out, width, height, stride, workspace, mode, zeros_are_sites)
+    return out

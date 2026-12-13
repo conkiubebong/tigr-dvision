@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import sys
+
+from vision.image import DistanceWorkspace, distance_grid_gray8, distance_grid_gray8_into
+from vision.image import distance_transform_gray8, distance_transform_gray8_into
+
+
+def _pixels(width: int, height: int, stride: int, seed: int, pattern: int,
+            zeros: bool) -> bytearray:
+    image: bytearray = bytearray((height - 1) * stride + width)
+    if not zeros:
+        for at in range(len(image)):
+            image[at] = u8(255)
+    state: int = seed
+    for y in range(height):
+        for x in range(width):
+            state = state * 48271 % 2147483647
+            site: bool = False
+            if pattern == 1:
+                site = True
+            elif pattern == 2:
+                site = x == seed % width and y == seed // width % height
+            elif pattern == 3:
+                site = state % 31 == 0
+            elif pattern == 4:
+                site = state % 4 != 0
+            elif pattern == 5:
+                site = (x + 2 * y) % 7 == 0
+            image[y * stride + x] = u8(0 if site == zeros else 1 + (state >> 11) % 255)
+    return image
+
+
+def _errors() -> None:
+    source: bytearray = bytearray(8)
+    workspace: DistanceWorkspace = DistanceWorkspace()
+    grid: list[int] = [91, 92, 93, 94]
+    real: list[float] = [93.0, 94.0]
+    caught: int = 0
+    try:
+        distance_grid_gray8_into(source, grid, 2, 2, 1, workspace)
+    except ValueError:
+        caught += 1
+    try:
+        distance_grid_gray8_into(source, grid, 2, 2, 7, workspace)
+    except ValueError:
+        caught += 1
+    try:
+        distance_grid_gray8_into(source, grid, 2, 2, 2, workspace, "euclid")
+    except ValueError:
+        caught += 1
+    try:
+        distance_transform_gray8_into(source, real, 2, 2, 2, workspace)
+    except ValueError:
+        caught += 1
+    try:
+        distance_grid_gray8_into(source, grid, 0, 2, 2, workspace)
+    except ValueError:
+        caught += 1
+    assert caught == 5
+    for i in range(4):
+        assert grid[i] == 91 + i
+    assert real[0] == 93.0 and real[1] == 94.0
+    print(caught)
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 1] == "errors":
+        _errors()
+        return
+    first: int = len(args) - 9
+    mode: str = args[first]
+    width: int = int(args[first + 1])
+    height: int = int(args[first + 2])
+    stride: int = int(args[first + 3])
+    seed: int = int(args[first + 4])
+    pattern: int = int(args[first + 5])
+    zeros: bool = args[first + 6] == "zero"
+    metric: str = args[first + 7]
+    repeats: int = int(args[first + 8])
+    source: bytearray = _pixels(width, height, stride, seed, pattern, zeros)
+    if mode == "grid":
+        grid: list[int] = distance_grid_gray8(source, width, height, stride, metric, zeros)
+        for result in grid:
+            print(result)
+    elif mode == "float":
+        real: list[float] = distance_transform_gray8(source, width, height, stride, metric, zeros)
+        for result2 in real:
+            print(__float_bits(result2))
+    elif mode == "reuse":
+        work: DistanceWorkspace = DistanceWorkspace()
+        size: int = width * height
+        grid2: list[int] = []
+        grid2.resize(size + 1)
+        grid2[size] = 99
+        out: list[float] = []
+        out.resize(size + 1)
+        out[size] = 99.5
+        for count in range(repeats):
+            distance_grid_gray8_into(source, grid2, width, height, stride, work, metric, not zeros)
+            distance_grid_gray8_into(source, grid2, width, height, stride, work, metric, zeros)
+            distance_transform_gray8_into(source, out, width, height, stride, work, metric, zeros)
+        assert grid2[size] == 99
+        assert out[size] == 99.5
+        for index in range(size):
+            print(grid2[index], __float_bits(out[index]))
+    elif mode == "repeat_float":
+        float_work: DistanceWorkspace = DistanceWorkspace()
+        values: list[float] = []
+        values.resize(width * height)
+        distance_transform_gray8_into(source, values, width, height, stride, float_work, metric, zeros)
+        for iteration in range(repeats):
+            distance_transform_gray8_into(source, values, width, height, stride, float_work, metric, zeros)
+        print(repeats)
+    else:
+        assert mode == "repeat"
+        scratch: DistanceWorkspace = DistanceWorkspace()
+        grid3: list[int] = []
+        grid3.resize(width * height)
+        distance_grid_gray8_into(source, grid3, width, height, stride, scratch, metric, zeros)
+        for i in range(repeats):
+            distance_grid_gray8_into(source, grid3, width, height, stride, scratch, metric, zeros)
+        print(repeats)
+
+
+_run(sys.argv)

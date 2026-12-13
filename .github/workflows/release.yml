@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TIGR_REVISION: a9abbf15861ae6cec294ff61856c470954fc7413
+  TIGR_REVISION: c791860144c0c83062117c0988ad66ae15a694ad
 
 jobs:
   build:
@@ -66,7 +66,7 @@ jobs:
           try {
             foreach ($target in @('windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64', 'android-arm64', 'android-armv7')) {
               $destination = New-Item -ItemType Directory -Path (Join-Path $bundle $target)
-              $drivers = @('image_io_driver', 'morphology_driver', 'correlation_driver', 'components_portable', 'difference_portable')
+              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'correlation_driver', 'components_portable', 'difference_portable')
               if ($target -notlike 'android-*') {
                 $drivers += @('gray8_stats_driver', 'template_driver', 'matrix_driver')
               }
@@ -140,7 +140,7 @@ jobs:
           dir="bundle/$DVISION_TARGET"
           chmod +x "$dir"/*
           python -m pip install --only-binary=:all: numpy==2.2.6 opencv-python-headless==4.12.0.88 Pillow==12.1.0
-          for check in image_io morphology gray8_stats correlation template matrix; do
+          for check in image_io morphology distance gray8_stats correlation template matrix; do
             python -B "tests/check_$check.py" "$dir/${check}_driver$DVISION_SUFFIX"
           done
           "$dir/components_portable$DVISION_SUFFIX"

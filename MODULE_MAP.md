@@ -14,6 +14,9 @@
 | vision/image/_shape.tg | Strided pixel buffer validation |
 | vision/image/_morphology.tg | Flat morphology masks, sparse operations, workspace and composite operations |
 | vision/image/_morphology_rect.tg | Separable Gray8 rectangular extrema and border mapping |
+| vision/image/_distance.tg | Public Gray8 distance planes and reusable workspace |
+| vision/image/_distance_grid.tg | Site scanning, single-site distances, and Manhattan and chessboard propagation |
+| vision/image/_distance_squared.tg | Exact squared Euclidean distance via local neighborhoods and row envelopes |
 | vision/image/_match.tg | Exact and bounded absolute-difference search |
 | vision/image/_template_correlation.tg | Gray8 normalized correlation and score bounds |
 | vision/image/_affine_peak.tg | Integer test for perfect normalized correlation in best-only mode |

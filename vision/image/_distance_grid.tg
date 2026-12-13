@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+
+def _find_site(source: bytearray, width: int, height: int, stride: int,
+               zeros_are_sites: bool) -> int:
+    """Return a lone site index, -1 for no site, or -2 once two are found."""
+    site: int = -1
+    for y in range(height):
+        start: int = y * stride
+        for x in range(width):
+            if (source[start + x] == u8(0)) == zeros_are_sites:
+                if site >= 0:
+                    return -2
+                site = y * width + x
+    return site
+
+
+def _single_site(out: list[int], width: int, height: int, site: int, mode: int) -> None:
+    center_x: int = site % width
+    center_y: int = site // width
+    for y in range(height):
+        lo: int = y * width
+        hi: int = lo + width
+        dy: int = abs(y - center_y)
+        if mode == 0:
+            value: int = dy * dy + center_x * center_x
+            increment: int = 1 - 2 * center_x
+            for at in range(lo, hi):
+                out[at] = value
+                value += increment
+                increment += 2
+        elif mode == 1:
+            for at2 in range(lo, hi):
+                out[at2] = dy + abs(at2 - lo - center_x)
+        else:
+            for at3 in range(lo, hi):
+                out[at3] = max(dy, abs(at3 - lo - center_x))
+
+
+def _vertical_gaps(source: bytearray, out: list[int], width: int, height: int,
+                   stride: int, missing: int, zeros_are_sites: bool) -> None:
+    """Write the nearest site distance in each column or a gap >= height."""
+    for x in range(width):
+        site: bool = (source[x] == u8(0)) == zeros_are_sites
+        out[x] = 0 if site else missing
+    for y in range(1, height):
+        start: int = y * width
+        offset: int = y * stride - start
+        for at in range(start, start + width):
+            if (source[offset + at] == u8(0)) == zeros_are_sites:
+                out[at] = 0
+            else:
+                out[at] = out[at - width] + 1
+    row: int = (height - 2) * width
+    while row >= 0:
+        for index in range(row, row + width):
+            candidate: int = out[index + width] + 1
+            if candidate < out[index]:
+                out[index] = candidate
+        row -= width
+
+
+def _taxicab_rows(values: list[int], width: int, height: int, missing: int) -> None:
+    for row in range(height):
+        start: int = row * width
+        end: int = start + width
+        distance: int = missing
+        for at in range(start, end):
+            distance = min(distance + 1, values[at])
+            values[at] = distance
+        distance = missing
+        at2: int = end - 1
+        while at2 >= start:
+            distance = min(distance + 1, values[at2])
+            values[at2] = distance
+            at2 -= 1
+
+
+def _chess_sweep(values: list[int], width: int, height: int, direction: int, missing: int) -> None:
+    """Relax the preceding row and preceding pixel in one scan direction."""
+    row: int = 0 if direction > 0 else (height - 1) * width
+    step: int = direction * width
+    offset: int = 0 if direction > 0 else width - 1
+    for scan in range(height):
+        at: int = row + offset
+        horizontal: int = missing
+        if scan == 0:
+            for x in range(width):
+                horizontal = min(horizontal + 1, values[at])
+                values[at] = horizontal
+                at += direction
+        else:
+            prev: int = at - step
+            before: int = missing
+            above: int = values[prev]
+            for x2 in range(1, width):
+                next_above: int = values[prev + direction]
+                horizontal = min(values[at], 1 + min(horizontal, min(above, min(before, next_above))))
+                values[at] = horizontal
+                before = above
+                above = next_above
+                prev += direction
+                at += direction
+            values[at] = min(values[at], 1 + min(horizontal, min(above, before)))
+        row += step
+
+
+def _chessboard(source: bytearray, out: list[int], width: int, height: int,
+                stride: int, zeros_are_sites: bool) -> None:
+    missing: int = width + height
+    for row in range(height):
+        first: int = row * width
+        offset: int = row * stride - first
+        for at in range(first, first + width):
+            site: bool = (source[offset + at] == u8(0)) == zeros_are_sites
+            out[at] = 0 if site else missing
+    _chess_sweep(out, width, height, 1, missing)
+    _chess_sweep(out, width, height, -1, missing)

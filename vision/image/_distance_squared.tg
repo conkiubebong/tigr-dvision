@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+
+def _local_squared_row(values: list[int], first: int, end: int) -> bool:
+    # When all vertical gaps are at most three, a column three or more
+    # pixels away cannot reduce the distance. Keep the old left samples
+    # in registers while the right samples still contain their gaps.
+    for at in range(first, end):
+        if values[at] > 3:
+            return False
+    left: int = 4
+    far_left: int = 4
+    for index in range(first, end):
+        gap: int = values[index]
+        if gap > 1:
+            right: int = values[index + 1] if index + 1 < end else 4
+            value: int = min(gap * gap, 1 + min(left * left, right * right))
+            if value > 4:
+                far_right: int = values[index + 2] if index + 2 < end else 4
+                value = min(value, 4 + min(far_left * far_left, far_right * far_right))
+            values[index] = value
+        far_left = left
+        left = gap
+    return True
+
+
+def _squared_rows(values: list[int], width: int, height: int, sites: list[int],
+                  starts: list[int], costs: list[int]) -> None:
+    # For each column with a site, the remaining row cost is
+    # vertical_gap^2 + (x - column)^2. The difference between two such
+    # parabolas is linear. Store the first integer where a new one wins.
+    for row in range(height):
+        base: int = row * width
+        if _local_squared_row(values, base, base + width):
+            continue
+        last: int = -1
+        for x in range(width):
+            gap: int = values[base + x]
+            if gap >= height:
+                continue
+            cost: int = gap * gap
+            start: int = 0
+            while last >= 0:
+                previous: int = sites[last]
+                delta: int = x - previous
+                difference: int = cost - costs[last] + delta * (x + previous)
+                start = (difference >> 1) + 1 if delta == 1 else difference // (2 * delta) + 1
+                if start > starts[last]:
+                    break
+                last -= 1
+                start = 0
+            if start < width:
+                last += 1
+                sites[last] = x
+                starts[last] = start
+                costs[last] = cost
+        # Emit one interval at a time. A quadratic has constant second
+        # difference, so only additions are needed inside each interval.
+        for run in range(last + 1):
+            begin: int = starts[run]
+            end: int = starts[run + 1] if run < last else width
+            delta2: int = begin - sites[run]
+            value: int = costs[run] + delta2 * delta2
+            increment: int = 2 * delta2 + 1
+            for at in range(base + begin, base + end):
+                values[at] = value
+                value += increment
+                increment += 2

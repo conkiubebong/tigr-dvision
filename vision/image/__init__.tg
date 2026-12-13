@@ -7,3 +7,5 @@ from ._match_nms import CorrelationMatch
 from ._morphology import MorphologyKernel, MorphologyWorkspace, morphology_gray8, morphology_gray8_into, rectangle_morphology_kernel
 from ._morphology import structuring_element_gray8
 from ._template_correlation import match_template_gray8
+from ._distance import DistanceWorkspace, distance_grid_gray8, distance_grid_gray8_into
+from ._distance import distance_transform_gray8, distance_transform_gray8_into

@@ -193,6 +193,40 @@ within 65,535. Unknown modes, invalid geometry and all-zero masks raise
 centered width-three windows and block prefix and suffix extrema for larger
 windows. [OpenCV morphology](https://docs.opencv.org/4.12.0/d4/d86/group__imgproc__filter.html) · [van Herk block extrema](https://doi.org/10.1016/0167-8655(92)90069-C)
 
+## Gray8 distance transforms
+
+```python
+from vision.image import DistanceWorkspace, distance_grid_gray8_into
+
+mask: bytearray = bytearray(9)
+for i in range(9):
+    mask[i] = u8(255)
+mask[4] = u8(0)
+distances: list[int] = []
+distances.resize(9)
+work: DistanceWorkspace = DistanceWorkspace()
+distance_grid_gray8_into(mask, distances, 3, 3, 3, work)
+assert distances[0] == 2 and distances[4] == 0
+```
+
+- `distance_grid_gray8(data, width, height, stride, metric="l2", zeros_are_sites=True)`
+  returns packed int64 distances. `"l2"` returns squared Euclidean distance,
+  `"l1"` returns Manhattan distance and `"chessboard"` returns Chebyshev
+  distance. A plane with no sites is filled with `-1`.
+- `distance_transform_gray8(...)` uses the same metrics and returns packed
+  float64 distances. Euclidean values include the square root. A plane with
+  no sites is filled with positive infinity.
+- The `_into(data, out, width, height, stride, work, ...)` forms reuse
+  buffers. Supply at least `width * height` output elements. Extra elements
+  are preserved. Use one `DistanceWorkspace` per concurrent call.
+- Row padding is ignored and the last row can end at its last active pixel.
+  Set `zeros_are_sites=False` to measure distance to nonzero pixels.
+  The Euclidean path uses exact distances. OpenCV's approximate masks, labels
+  and float32 or uint8 output conversions have separate contracts.
+
+[OpenCV distance transform](https://legacy-docs.opencv.org/4.x/d7/d1b/group__imgproc__misc.html)
+· [Euclidean distance transform](https://zesty.cs.uchicago.edu/articles/v008a019/)
+
 ## Verification
 
 Use the pinned DaoMai compiler source used by DMIV or a compatible newer build. Install NumPy, OpenCV and Pillow to run the independent Python tests.
@@ -207,6 +241,7 @@ daomai build tests/components_driver.tg --release --strict --path . -o out/compo
 daomai build tests/difference_driver.tg --release --strict --path . -o out/difference-test
 daomai build tests/image_io_driver.tg --release --strict --path . -o out/image-io-test
 daomai build tests/morphology_driver.tg --release --strict --path . -o out/morphology-test
+daomai build tests/distance_driver.tg --release --strict --path . -o out/distance-test
 python3 tests/check_matrix.py out/matrix-test
 python3 tests/check_template.py out/template-test
 python3 tests/check_correlation.py out/correlation-test
@@ -215,6 +250,7 @@ python3 tests/check_components.py out/components-test
 python3 tests/check_difference.py out/difference-test
 python3 tests/check_image_io.py out/image-io-test
 python3 tests/check_morphology.py out/morphology-test
+python3 tests/check_distance.py out/distance-test
 ```
 
 On Windows, build an extra image I/O driver with `--mem-stats --mem-debug` and pass it to `check_image_io.py` with `--mem-driver` to check repeated decodes for growing allocations.
