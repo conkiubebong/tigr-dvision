@@ -58,17 +58,93 @@ class _NmsGrid:
             self.heads[cell] = len(kept)
 
 
-def _negative_score(hit: CorrelationMatch) -> float:
-    return -hit.score
+class _MatchBuffer:
+    offsets: list[int]
+    scores: list[float]
+
+    def __init__(self) -> None:
+        self.offsets = []
+        self.scores = []
+
+    def append(self, offset: int, score: float) -> None:
+        self.offsets.append(offset)
+        self.scores.append(score)
 
 
-def _apply_nms(candidates: list[CorrelationMatch], width: int, height: int, last_x: int, last_y: int,
+def _merge_order(scores: list[float], source: list[int], target: list[int], width: int) -> None:
+    count: int = len(source)
+    for start in range(0, count, 2 * width):
+        mid: int = min(count, start + width)
+        stop: int = min(count, mid + width)
+        left: int = start
+        right: int = mid
+        out: int = start
+        while left < mid and right < stop:
+            a: int = source[left]
+            b: int = source[right]
+            # Keep the earlier scan position first when scores tie.
+            if scores[a] >= scores[b]:
+                target[out] = a
+                left += 1
+            else:
+                target[out] = b
+                right += 1
+            out += 1
+        if left < mid:
+            target.copy_from(source, left, out, mid - left)
+        elif right < stop:
+            target.copy_from(source, right, out, stop - right)
+
+
+def _score_order(scores: list[float]) -> list[int]:
+    count: int = len(scores)
+    order: list[int] = []
+    order.resize(count)
+    sorted_scores: bool = True
+    for i in range(count):
+        order[i] = i
+        if i > 0 and scores[i] > scores[i - 1]:
+            sorted_scores = False
+    if sorted_scores:
+        return order
+    spare: list[int] = []
+    spare.resize(count)
+    width: int = 1
+    while width < count:
+        _merge_order(scores, order, spare, width)
+        width *= 2
+        if width >= count:
+            return spare
+        _merge_order(scores, spare, order, width)
+        width *= 2
+    return order
+
+
+def _ordered_matches(candidates: _MatchBuffer, stride: int) -> list[CorrelationMatch]:
+    result: list[CorrelationMatch] = []
+    if len(candidates.offsets) <= 1:
+        if len(candidates.offsets) == 1:
+            offset: int = candidates.offsets[0]
+            y: int = offset // stride
+            result.append(CorrelationMatch(offset - y * stride, y, candidates.scores[0]))
+        return result
+    order: list[int] = _score_order(candidates.scores)
+    for index in order:
+        offset: int = candidates.offsets[index]
+        y: int = offset // stride
+        result.append(CorrelationMatch(offset - y * stride, y, candidates.scores[index]))
+    return result
+
+
+def _apply_nms(candidates: _MatchBuffer, stride: int, width: int, height: int, last_x: int, last_y: int,
                threshold: float) -> list[CorrelationMatch]:
-    candidates.sort(key=_negative_score)
+    order: list[int] = _score_order(candidates.scores)
     grid: _NmsGrid = _NmsGrid(width, height, last_x, last_y, threshold)
     result: list[CorrelationMatch] = []
-    for hit in candidates:
-        grid.offer(result, hit.x, hit.y, hit.score)
+    for index in order:
+        offset: int = candidates.offsets[index]
+        y: int = offset // stride
+        grid.offer(result, offset - y * stride, y, candidates.scores[index])
     return result
 
 

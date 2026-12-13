@@ -158,6 +158,24 @@ def verify_noisy_match(driver, folder):
             assert hits == []
 
 
+def verify_dense_order(driver, folder):
+    rng = np.random.default_rng(791)
+    template = rng.integers(0, 256, (2, 3), dtype=np.uint8)
+    image = rng.integers(0, 256, (35, 53), dtype=np.uint8)
+    scores = exhaustive_scores(image, template)
+    threshold = 0.2
+    expected = sorted(
+        (-float(scores[y, x]), y, x)
+        for y, x in np.ndindex(scores.shape)
+        if scores[y, x] >= threshold
+    )
+    assert len(expected) > 400
+    actual = observed(driver, folder, image, template, threshold, True, 1.0)
+    assert [(y, x) for x, y, _ in actual] == [(y, x) for _, y, x in expected]
+    assert all(abs(score + negative) <= 0.000001
+               for (_, _, score), (negative, _, _) in zip(actual, expected))
+
+
 def verify(driver, folder):
     random = np.random.default_rng(203)
     for rows, cols in ((6, 7), (17, 19), (33, 29), (6, 64)):
@@ -191,4 +209,5 @@ if __name__ == "__main__":
         verify_screened(args.driver.resolve(), Path(directory))
         verify_reduced_contrast(args.driver.resolve(), Path(directory))
         verify_noisy_match(args.driver.resolve(), Path(directory))
+        verify_dense_order(args.driver.resolve(), Path(directory))
     print("PASS OpenCV correlation scores and detections, NMS, affine brightness, padding and flat templates")

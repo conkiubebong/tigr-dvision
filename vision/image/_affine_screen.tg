@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 from math import sqrt
 from ._affine_peak import _PeakAnchors, _confirms
-from ._match_nms import CorrelationMatch
+from ._match_nms import _MatchBuffer
 
 
 class _ScreenTemplate:
@@ -208,13 +208,12 @@ class _ScreenLimits:
 
 def _scan_screened(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
                    template: _ScreenTemplate, anchors: _PeakAnchors, floor: float,
-                   find_all: bool, pairs: list[int]) -> list[CorrelationMatch]:
+                   find_all: bool, pairs: list[int]) -> _MatchBuffer:
     use_pairs: bool = len(pairs) > 0
     limits: _ScreenLimits = _ScreenLimits(template, anchors, floor, use_pairs)
-    best_x: int = -1
-    best_y: int = -1
+    best_offset: int = -1
     best: float = -1.0
-    result: list[CorrelationMatch] = []
+    result: _MatchBuffer = _MatchBuffer()
     for y in range(height - template.height + 1):
         row: int = y * stride
         low: int = row + anchors.low
@@ -235,14 +234,13 @@ def _scan_screened(image: bytearray, width: int, height: int, stride: int, needl
                     score: float = template.score(image, at, stride, needle)
                     if score >= floor:
                         if find_all:
-                            result.append(CorrelationMatch(x, y, score))
+                            result.append(at, score)
                         elif score > best:
                             if score == 1.0:
-                                result.append(CorrelationMatch(x, y, score))
+                                result.append(at, score)
                                 return result
-                            best_x = x
-                            best_y = y
+                            best_offset = at
                             best = score
-    if best_x >= 0:
-        result.append(CorrelationMatch(best_x, best_y, best))
+    if best_offset >= 0:
+        result.append(best_offset, best)
     return result
