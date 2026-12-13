@@ -1,4 +1,4 @@
-# Tigr Vision module map
+# Tigr-DaoMaiVison module map
 
 | Path | Responsibility |
 | --- | --- |
@@ -14,5 +14,5 @@
 | vision/image/_match_nms.tg | Spatial indexing and suppression of overlapping matches |
 | tests/ | Native drivers and exact NumPy, OpenCV and exhaustive scalar comparisons |
 
-The image contrast kernel uses the array histogram and rank query. Tigr Vision
+The image contrast kernel uses the array histogram and rank query. Tigr-DaoMaiVison
 has no external Tigr module dependencies.

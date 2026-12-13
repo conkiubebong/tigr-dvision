@@ -1,6 +1,6 @@
-# Tigr Vision
+# Tigr-DaoMaiVison
 
-Tigr Vision is a native Tigr library for numerical arrays and computer vision. A single source package provides the import `vision` with submodules `vision.array` and `vision.image`.
+Tigr-DaoMaiVison is a native Tigr library for numerical arrays and computer vision. The `tigr-dvision` source package provides the import `vision` with submodules `vision.array` and `vision.image`.
 
 ## Numerical arrays
 
