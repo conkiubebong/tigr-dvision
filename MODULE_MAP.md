@@ -19,5 +19,5 @@
 | vision/image/_match_nms.tg | Compact candidate buffers, stable score ordering and spatial suppression |
 | tests/ | Native drivers and exact NumPy, OpenCV and exhaustive scalar comparisons |
 
-The image contrast kernel uses the array histogram and rank query. Tigr Vision
+The image contrast kernel uses the array histogram and rank query. Tigr-DaoMaiVison
 has no external Tigr module dependencies.

@@ -1,5 +1,5 @@
 {
-  "name": "tigr-vision",
+  "name": "tigr-dvision",
   "description": "Tigr-DaoMaiVison provides native numerical arrays and computer vision kernels",
   "imports": ["vision"],
   "verified_targets": [],
