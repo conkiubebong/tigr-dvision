@@ -12,17 +12,21 @@ def _load(path: str) -> bytearray:
     return image
 
 
+def _match(args: list[str], first: int) -> None:
+    data: bytearray = _load(args[first])
+    needle: bytearray = _load(args[first + 4])
+    match: TemplateMatch = find_template(data, int(args[first + 1]), int(args[first + 2]), int(args[first + 3]),
+                                        needle, int(args[first + 5]), int(args[first + 6]), int(args[first + 7]),
+                                        int(args[first + 8]), int(args[first + 9]))
+    print(match.x, match.y, match.sad)
+
+
 def _run(args: list[str]) -> int:
     first: int = len(args) - 10
     if first < 0:
         return 2
     try:
-        data: bytearray = _load(args[first])
-        needle: bytearray = _load(args[first + 4])
-        match: TemplateMatch = find_template(data, int(args[first + 1]), int(args[first + 2]), int(args[first + 3]),
-                                            needle, int(args[first + 5]), int(args[first + 6]), int(args[first + 7]),
-                                            int(args[first + 8]), int(args[first + 9]))
-        print(match.x, match.y, match.sad)
+        _match(args, first)
     except ValueError as error:
         eprint(str(error))
         return 1

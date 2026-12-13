@@ -1,0 +1,162 @@
+name: Packaged DVision
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TIGR_REVISION: a9abbf15861ae6cec294ff61856c470954fc7413
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: conkiubebong/Tigr
+          ref: ${{ env.TIGR_REVISION }}
+          path: tigr
+          persist-credentials: false
+      - name: Build the module drivers from the source ZIP
+        shell: pwsh
+        run: |
+          $seed = Join-Path $env:RUNNER_TEMP 'seed.zip'
+          $homeDir = Join-Path $env:RUNNER_TEMP 'seed'
+          $compiler = Join-Path $env:RUNNER_TEMP 'daomai.exe'
+          $stdlib = Join-Path $PWD 'tigr/compiler'
+          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.6'
+          Invoke-WebRequest "$release/tigr-v0.2.6-windows-x64-embeddable.zip" -OutFile $seed
+          if ((Get-FileHash $seed).Hash -ne '3E32AD4D0FCFCA656C54D8E59F46B002123B08996F47D5FCB31509AE3ECC5439') {
+            throw 'DaoMai seed checksum mismatch'
+          }
+          Expand-Archive $seed $homeDir
+          Push-Location tigr
+          try {
+            $paths = @('compiler', 'compiler/native', 'compiler/pipeline', 'compiler/interp', 'compiler/rt', 'compiler/wasm',
+                       'vendor/tigr-pe', 'vendor/tigr-bytesutil', 'vendor/tigr-sha256') |
+              ForEach-Object { '--path'; $_ }
+            & "$homeDir/daomai.exe" build cli/daomai.tg @paths --release -o $compiler
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+          $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
+          $null = New-Item -ItemType Directory -Path $bundle
+          $archive = Join-Path $bundle 'tigr-dvision-source.zip'
+          $packer = Join-Path $PWD 'tigr/module/ci/pack-module.ps1'
+          $packOptions = @{ Repo = $PWD.Path; Rev = 'HEAD'; Out = $archive }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $packOptions.Tag = $env:GITHUB_REF_NAME }
+          & $packer @packOptions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $consumer = Join-Path $env:RUNNER_TEMP 'consumer'
+          Expand-Archive $archive "$consumer/modules"
+          Copy-Item tests/*.tg $consumer
+          Push-Location $consumer
+          try {
+            foreach ($target in @('windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64', 'android-arm64', 'android-armv7')) {
+              $destination = New-Item -ItemType Directory -Path (Join-Path $bundle $target)
+              $drivers = @('image_io_driver', 'morphology_driver', 'correlation_driver', 'components_portable', 'difference_portable')
+              if ($target -notlike 'android-*') {
+                $drivers += @('gray8_stats_driver', 'template_driver', 'matrix_driver')
+              }
+              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver') }
+              foreach ($driver in $drivers) {
+                $name = if ($target -eq 'windows-x64') { "$driver.exe" } else { $driver }
+                & $compiler build "$driver.tg" --path $stdlib --release --strict --target $target -o (Join-Path $destination.FullName $name)
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+            }
+          } finally {
+            Pop-Location
+          }
+          Get-ChildItem $bundle -File -Recurse | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($bundle, $_.FullName).Replace('\', '/')
+            "$((Get-FileHash $_.FullName).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content -Encoding ascii (Join-Path $bundle 'SHA256SUMS')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dvision-source-and-drivers
+          path: ${{ runner.temp }}/bundle
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: windows-x64
+            suffix: .exe
+          - runner: ubuntu-24.04
+            target: linux-x64
+            suffix: ''
+          - runner: macos-15-intel
+            target: macos-x64
+            suffix: ''
+          - runner: macos-15
+            target: macos-arm64
+            suffix: ''
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dvision-source-and-drivers
+          path: bundle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify checksums and run independent oracles
+        shell: bash
+        env:
+          DVISION_TARGET: ${{ matrix.target }}
+          DVISION_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          bundle = Path("bundle")
+          for entry in (bundle / "SHA256SUMS").read_text(encoding="ascii").splitlines():
+              digest, name = entry.split("  ", 1)
+              if hashlib.sha256((bundle / name).read_bytes()).hexdigest() != digest:
+                  raise SystemExit(f"Checksum mismatch for {name}")
+          PY
+          dir="bundle/$DVISION_TARGET"
+          chmod +x "$dir"/*
+          python -m pip install --only-binary=:all: numpy==2.2.6 opencv-python-headless==4.12.0.88 Pillow==12.1.0
+          for check in image_io morphology gray8_stats correlation template matrix; do
+            python -B "tests/check_$check.py" "$dir/${check}_driver$DVISION_SUFFIX"
+          done
+          "$dir/components_portable$DVISION_SUFFIX"
+          "$dir/difference_portable$DVISION_SUFFIX"
+          if [[ "$DVISION_TARGET" == *-x64 ]]; then
+            for check in components difference; do
+              python -B "tests/check_$check.py" "$dir/${check}_driver$DVISION_SUFFIX"
+            done
+            python -B tests/check_difference.py "$dir/difference_simd_driver$DVISION_SUFFIX"
+          fi
+
+  release:
+    needs: smoke
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+    uses: conkiubebong/Tigr/.github/workflows/module-release.yml@9e008b97c989b472852cf2f4f4f741457bd116af
+    with:
+      daomai-release: v0.2.6

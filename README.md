@@ -2,6 +2,28 @@
 
 Tigr-DaoMaiVison is a native Tigr library for numerical arrays and computer vision. The `tigr-dvision` source package provides the import `vision` with submodules `vision.array`, `vision.image` and `vision.io`.
 
+## Install
+
+On Windows x64 and Linux x64, run `daomai install tigr-dvision` from your
+project directory. To pin this release, run `daomai install tigr-dvision-0.1.0`.
+You can also unpack the source ZIP into `modules/` so the project contains
+`modules/vision/__init__.tg`.
+
+Save this example as `main.tg`.
+
+```python
+from vision import MaskComponents, component_stats_gray8
+
+mask: bytearray = bytearray(4)
+mask[0] = u8(255)
+regions: MaskComponents = component_stats_gray8(mask, 2, 2, 2)
+print(regions.count)
+```
+
+Run `daomai build main.tg --release --strict -o main` and launch the binary. On
+Windows use `-o main.exe`. For a portable DaoMai, pass `--path` with the directory
+containing the executable and its bundled `rt/`. The output is `1`.
+
 ## Image I/O
 
 ```python

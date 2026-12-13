@@ -1,7 +1,24 @@
 {
   "name": "tigr-dvision",
-  "description": "Tigr-DaoMaiVison provides native numerical arrays and computer vision kernels",
-  "imports": ["vision"],
-  "verified_targets": [],
-  "versions": {}
+  "description": "Initial Tigr-DaoMaiVison release with image codecs, Gray8 morphology, component statistics, template matching, correlation and matrix helpers.",
+  "imports": [
+    "vision"
+  ],
+  "verified_targets": [
+    "windows-x64",
+    "linux-x64",
+    "macos-x64",
+    "macos-arm64",
+    "android-arm64",
+    "android-armv7"
+  ],
+  "versions": {
+    "v0.1.0": {
+      "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
+      "sha256": "f220c3a5c673e3df6df05344b7ac94b8da142631dfd6874bdb8b2241bb09965b",
+      "date": "2026-12-13",
+      "dependencies": {}
+    }
+  },
+  "latest": "v0.1.0"
 }
