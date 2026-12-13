@@ -1,6 +1,6 @@
-# Tigr Vision
+# Tigr-DaoMaiVison
 
-Tigr Vision is a native Tigr library for numerical arrays and computer vision. A single source package provides the import `vision` with submodules `vision.array` and `vision.image`.
+Tigr-DaoMaiVison is a native Tigr library for numerical arrays and computer vision. The `tigr-vision` source package provides the import `vision` with submodules `vision.array` and `vision.image`.
 
 ## Numerical arrays
 
@@ -58,6 +58,13 @@ It skips matching blocks of 64 samples and tests eight samples at a time
 on little-endian targets. Both APIs use
 constant scratch space and return an independently owned result. They are also
 available from `vision.array`.
+
+On x64, `vision.simd.difference_bounds_u8_simd` accepts the same parameters
+as `difference_bounds_u8_packed`. It uses the DaoMai `mem.diff_row_u8`
+primitive to skip equal blocks and compare groups of 16 bytes with SSE2.
+This entry point requires a compiler build that provides the primitive.
+It uses constant scratch space and handles the same unaligned rows and
+tolerances as the checked API. Import it explicitly from `vision.simd`.
 
 ## Gray8 contrast
 
@@ -130,6 +137,10 @@ python3 tests/check_components.py out/components-test
 python3 tests/check_difference.py out/difference-test
 ```
 
+To verify the optional path with a compatible x64 compiler, build
+`tests/difference_simd_driver.tg` and pass that executable to the same
+Python checker.
+
 Build and run `tests/components_portable.tg` and `tests/difference_portable.tg`
 to verify the checked APIs on targets without native packed-memory reads.
 
@@ -142,3 +153,9 @@ The difference reduction uses the paired traversal pattern from Rust
 Its checks compare the same result as [OpenCV absolute difference and thresholding](https://docs.opencv.org/4.x/d2/de8/group__core__array.html).
 
 Use the library under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+The SIMD implementation uses instructions described in the
+[Intel architecture manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+The project uses OpenCV, NumPy and Rust implementations as test and benchmark
+references. The Tigr kernels are independently written. See
+[project naming](TRADEMARKS.md) for use of the Tigr-DaoMaiVison name.

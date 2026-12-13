@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from .array._difference import DifferenceBounds, _check_difference
+
+
+def difference_bounds_u8_simd(left: int, left_length: int, right: int, right_length: int,
+                              width: int, height: int, left_stride: int, right_stride: int,
+                              tolerance: int = 0) -> DifferenceBounds:
+    """Reduce differing bytes in two borrowed native planes using SSE2 on x64.
+
+    The two addresses must stay readable for the stated lengths. The format,
+    padding rules and output are the same as difference_bounds_u8_packed.
+    This import requires DaoMai with mem.diff_row_u8 support.
+    """
+    _check_difference(left_length, width, height, left_stride, tolerance)
+    _check_difference(right_length, width, height, right_stride, tolerance)
+    if left == 0 or right == 0:
+        raise ValueError("difference buffer address is null")
+    result: DifferenceBounds = DifferenceBounds()
+    if tolerance == 255 or (left == right and left_stride == right_stride):
+        return result
+    row_bounds: list[int] = [0, 0]
+    address: int = mem.address_of(row_bounds)
+    left_row: i64 = i64(left)
+    right_row: i64 = i64(right)
+    left_step: i64 = i64(left_stride)
+    right_step: i64 = i64(right_stride)
+    x_min: int = width
+    x_max: int = 0
+    for y in range(height):
+        count: int = mem.diff_row_u8(int(left_row), int(right_row), width, tolerance, address)
+        left_row = left_row.wrapping_add(left_step)
+        right_row = right_row.wrapping_add(right_step)
+        if count > 0:
+            x_min = min(x_min, row_bounds[0])
+            x_max = max(x_max, row_bounds[1])
+            if result.count == 0:
+                result.y = y
+            result.count += count
+            result.height = y - result.y + 1
+    if result.count != 0:
+        result.x = x_min
+        result.width = x_max - x_min
+    return result

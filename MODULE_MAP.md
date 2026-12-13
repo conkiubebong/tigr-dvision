@@ -1,4 +1,4 @@
-# Tigr Vision module map
+# Tigr-DaoMaiVison module map
 
 | Path | Responsibility |
 | --- | --- |
@@ -7,6 +7,7 @@
 | vision/array/_histogram.tg | Exact strided byte histograms and rank queries |
 | vision/array/_difference.tg | Checked byte-array differences and their enclosing rectangle |
 | vision/array/_difference_packed.tg | Same reduction for borrowed native buffers with byte-lane comparisons |
+| vision/simd.tg | Optional x64 difference reduction using DaoMai's SSE2 row primitive |
 | vision/image/_contrast.tg | Gray8 contrast stretching with nearest-rank bounds |
 | vision/image/_components.tg | Inclusive thresholding, run labeling and the compact component table |
 | vision/image/_components_packed.tg | Eight-sample thresholding from borrowed packed Gray8 memory |

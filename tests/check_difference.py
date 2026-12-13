@@ -58,7 +58,7 @@ def main(binary):
             args = map(str, (a_path, b_path, width, height, a_stride, b_stride, tolerance))
             got = subprocess.check_output([binary, *args], text=True, timeout=10)
             assert tuple(map(int, got.split())) == answer, (index, answer, got)
-    print(f"Validated every byte pair at 255 comparison limits and {index} full-frame cases")
+    print(f"Validated driver checks and {index} full-frame cases")
 
 
 if __name__ == "__main__":
