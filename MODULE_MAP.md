@@ -12,6 +12,8 @@
 | vision/image/_components.tg | Inclusive thresholding, run labeling and the compact component table |
 | vision/image/_components_packed.tg | Eight-sample thresholding from borrowed packed Gray8 memory |
 | vision/image/_shape.tg | Strided pixel buffer validation |
+| vision/image/_morphology.tg | Flat morphology masks, sparse operations, workspace and composite operations |
+| vision/image/_morphology_rect.tg | Separable Gray8 rectangular extrema and border mapping |
 | vision/image/_match.tg | Exact and bounded absolute-difference search |
 | vision/image/_template_correlation.tg | Gray8 normalized correlation and score bounds |
 | vision/image/_affine_peak.tg | Integer test for perfect normalized correlation in best-only mode |

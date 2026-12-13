@@ -133,6 +133,44 @@ for long runs. Both scans join horizontal runs from adjacent rows and
 accumulates their statistics without allocating a full-size label image.
 Scratch space scales with row width and the number of provisional regions.
 
+## Gray8 morphology
+
+```python
+from vision.image import MorphologyKernel, morphology_gray8, rectangle_morphology_kernel
+
+source: bytearray = bytearray(9)
+source[4] = u8(255)
+kernel: MorphologyKernel = rectangle_morphology_kernel(3, 3)
+result: bytearray = morphology_gray8(source, 3, 3, 3, kernel, "dilate")
+print(int(result[0]))
+```
+
+- `morphology_gray8(data, width, height, stride, kernel, operation, iterations=1,
+  border="constant", border_value=-1)` returns a packed Gray8 plane. Supported
+  operations are `erode`, `dilate`, `open`, `close`, `gradient`, `tophat`
+  and `blackhat`. The final differences saturate at zero.
+- `MorphologyKernel(width, height, mask, anchor_x=-1, anchor_y=-1)` uses the
+  nonzero entries of a packed flat mask. An empty mask describes a full
+  rectangle. Each anchor defaults to the center along its axis. Use
+  `structuring_element_gray8(shape, width, height, anchor_x=-1, anchor_y=-1)`
+  for a packed zero-or-one `rect`, `cross`, `ellipse` or `diamond` mask.
+- Borders use `constant`, `replicate`, `reflect` or `reflect101`. The
+  default constant is neutral for each pass. An explicit value is 0–255.
+  Zero iterations copies the visible plane for erosion, dilation, opening
+  and closing, and produces zero for the differences.
+- `morphology_gray8_into(data, out, width, height, stride, kernel, work,
+  operation, ...)` writes `width * height` packed bytes and leaves the
+  remaining output bytes intact. The same buffer can be source and
+  destination even with a padded stride. Reuse a `MorphologyWorkspace()`
+  across calls and use separate workspaces for concurrent calls.
+
+Inputs must include each padded row. The pixel limit is 67,108,864 and
+iterations range from 0 to 1,024. Effective rectangular extents each fit
+within 65,535. Unknown modes, invalid geometry and all-zero masks raise
+`ValueError`. Rectangles use separable extrema with a rolling pair path for
+centered width-three windows and block prefix and suffix extrema for larger
+windows. [OpenCV morphology](https://docs.opencv.org/4.12.0/d4/d86/group__imgproc__filter.html) · [van Herk block extrema](https://doi.org/10.1016/0167-8655(92)90069-C)
+
 ## Verification
 
 Use the pinned DaoMai compiler source used by DMIV or a compatible newer build. Install NumPy, OpenCV and Pillow to run the independent Python tests.
@@ -146,6 +184,7 @@ daomai build tests/gray8_stats_driver.tg --release --strict --path . -o out/gray
 daomai build tests/components_driver.tg --release --strict --path . -o out/components-test
 daomai build tests/difference_driver.tg --release --strict --path . -o out/difference-test
 daomai build tests/image_io_driver.tg --release --strict --path . -o out/image-io-test
+daomai build tests/morphology_driver.tg --release --strict --path . -o out/morphology-test
 python3 tests/check_matrix.py out/matrix-test
 python3 tests/check_template.py out/template-test
 python3 tests/check_correlation.py out/correlation-test
@@ -153,6 +192,7 @@ python3 tests/check_gray8_stats.py out/gray8-stats-test
 python3 tests/check_components.py out/components-test
 python3 tests/check_difference.py out/difference-test
 python3 tests/check_image_io.py out/image-io-test
+python3 tests/check_morphology.py out/morphology-test
 ```
 
 On Windows, build an extra image I/O driver with `--mem-stats --mem-debug` and pass it to `check_image_io.py` with `--mem-driver` to check repeated decodes for growing allocations.

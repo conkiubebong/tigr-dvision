@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import sys
-from vision.image import MorphologyKernel, MorphologyWorkspace, morphology_gray8, morphology_gray8_into
+from vision.image import MorphologyKernel, MorphologyWorkspace, morphology_gray8, morphology_gray8_into, structuring_element_gray8
 
 
 def _mask(pattern: str) -> bytearray:
@@ -81,6 +81,10 @@ def _run(args: list[str]) -> None:
     pattern: str = args[first + 12]
     seed: int = int(args[first + 13])
     repetitions: int = int(args[first + 14])
+    if mode == "mask":
+        generated: bytearray = structuring_element_gray8(pattern, kw, kh, ax, ay)
+        _emit(generated)
+        return
     mask: bytearray = _mask(pattern)
     kernel: MorphologyKernel = MorphologyKernel(kw, kh, mask, ax, ay)
     input: bytearray = _pixels(stride * h + 3, seed)

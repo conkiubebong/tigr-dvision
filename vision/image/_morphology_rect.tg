@@ -64,6 +64,93 @@ def _morph_rows_copy(source: bytearray, output: bytearray, width: int, height: i
             output.copy_from(source, y * stride, y * width, width)
 
 
+def _morph_axis_three(source: bytearray, out: bytearray, at: int, dest: int, source_step: int,
+                      dest_step: int, length: int, invert: int, padding: int) -> None:
+    current: int = int(source[at]) ^ invert
+    pair: int = max(padding, current)
+    at += source_step
+    for i in range(1, length):
+        next: int = int(source[at]) ^ invert
+        joined: int = max(current, next)
+        out[dest] = u8(max(pair, joined) ^ invert)
+        current = next
+        pair = joined
+        dest += dest_step
+        at += source_step
+    out[dest] = u8(max(pair, padding) ^ invert)
+
+
+def _morph_axis_clipped(source: bytearray, out: bytearray, prefix: bytearray, suffix: bytearray,
+                        base: int, dest: int, source_step: int, dest_step: int,
+                        length: int, window: int, anchor: int, invert: int, padding: int) -> None:
+    block: int = 0
+    while block < length:
+        end: int = min(block + window, length)
+        maximum: int = 0
+        at: int = base + block * source_step
+        for i in range(block, end):
+            maximum = max(maximum, int(source[at]) ^ invert)
+            prefix[i] = u8(maximum)
+            at += source_step
+        maximum = 0
+        j: int = end - 1
+        at -= source_step
+        while j >= block:
+            maximum = max(maximum, int(source[at]) ^ invert)
+            suffix[j] = u8(maximum)
+            at -= source_step
+            j -= 1
+        block = end
+    right: int = window - 1 - anchor
+    x: int = 0
+    # Each truncated left window ends in the first block. A truncated
+    # right window intersects at most the last two blocks.
+    while x < anchor and x < length:
+        end_x: int = min(x + right, length - 1)
+        out[dest] = u8(max(int(prefix[end_x]), padding) ^ invert)
+        x += 1
+        dest += dest_step
+    while x < length - right:
+        out[dest] = u8(max(int(suffix[x - anchor]), int(prefix[x + right])) ^ invert)
+        x += 1
+        dest += dest_step
+    edge: int = max(padding, int(prefix[length - 1]))
+    split: int = anchor + ((length - 1) // window) * window
+    while x < length and x < split:
+        out[dest] = u8(max(int(suffix[x - anchor]), edge) ^ invert)
+        x += 1
+        dest += dest_step
+    while x < length:
+        out[dest] = u8(max(int(suffix[x - anchor]), padding) ^ invert)
+        x += 1
+        dest += dest_step
+
+
+def _morph_axis(data: bytearray, out: bytearray, prefix: bytearray, suffix: bytearray,
+                positions: list[int], length: int, lines: int, source_step: int, dest_step: int,
+                source_stride: int, dest_stride: int, window: int, anchor: int,
+                border: int, padding: int, invert: int) -> None:
+    if border <= 1:
+        edge: int = padding if border == 0 else 0
+        if window == 3 and anchor == 1:
+            for i in range(lines):
+                _morph_axis_three(data, out, i * source_stride, i * dest_stride,
+                                  source_step, dest_step, length, invert, edge)
+        else:
+            prefix.resize(length)
+            suffix.resize(length)
+            for j in range(lines):
+                _morph_axis_clipped(data, out, prefix, suffix, j * source_stride, j * dest_stride,
+                                    source_step, dest_step, length, window, anchor, invert, edge)
+    else:
+        prefix.resize(length + window - 1)
+        suffix.resize(length + window - 1)
+        _morph_axis_map(positions, length, window, anchor, border, source_step)
+        for k in range(lines):
+            _morph_axis_line(data, out, prefix, suffix, positions, k * source_stride, k * dest_stride,
+                             dest_step, length, window, invert, padding)
+
+
 def _morph_rectangle(data: bytearray, out: bytearray, plane: bytearray, prefix: bytearray, suffix: bytearray,
                      positions: list[int], width: int, height: int, stride: int, kw: int, kh: int,
                      anchor_x: int, anchor_y: int, border: int, padding: int, invert: int) -> None:
@@ -74,17 +161,10 @@ def _morph_rectangle(data: bytearray, out: bytearray, plane: bytearray, prefix: 
     if kw == 1:
         _morph_rows_copy(data, plane, width, height, stride)
     else:
-        prefix.resize(width + kw - 1)
-        suffix.resize(width + kw - 1)
-        _morph_axis_map(positions, width, kw, anchor_x, border, 1)
-        for y in range(height):
-            _morph_axis_line(data, plane, prefix, suffix, positions, y * stride, y * width, 1,
-                             width, kw, invert, padding)
+        _morph_axis(data, plane, prefix, suffix, positions, width, height, 1, 1, stride, width,
+                    kw, anchor_x, border, padding, invert)
     if kh == 1:
         out.copy_from(plane, 0, 0, width * height)
     else:
-        prefix.resize(height + kh - 1)
-        suffix.resize(height + kh - 1)
-        _morph_axis_map(positions, height, kh, anchor_y, border, width)
-        for x in range(width):
-            _morph_axis_line(plane, out, prefix, suffix, positions, x, x, width, height, kh, invert, padding)
+        _morph_axis(plane, out, prefix, suffix, positions, height, width, width, width, 1, 1,
+                    kh, anchor_y, border, padding, invert)

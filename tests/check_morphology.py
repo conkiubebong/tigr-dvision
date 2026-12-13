@@ -74,6 +74,7 @@ def verify(exe, mem_driver=None):
     for op, border, mask in product(OPS, BORDERS, ("rect", "010111010")):
         cases.append(("into", (17, 9, 23), (3, 3), (-1, -1), 2, border, -1, op, mask, 731))
     for op in OPS:
+        cases.append(("into", (16, 8, 20), (3, 3), (-1, -1), 1, "constant", 83, op, "rect", 731))
         cases.append(("alias", (7, 9, 13), (6, 4), (0, 3), 3, "reflect101", -1, op, "rect", 391))
         cases.append(("alias", (9, 7, 18), (3, 3), (0, 2), 3, "constant", 177, op, "101001110", 709))
         cases.append(("return", (1, 7, 3), (9, 19), (8, 0), 1, "reflect", -1, op, "rect", 151))
@@ -84,8 +85,16 @@ def verify(exe, mem_driver=None):
         cases.append(("into", (11, 9, 17), (4, 5), (2, 3), 2, border, 229, "dilate", "rect", 99))
     for case in cases:
         compare(exe, *case)
+    shapes = {"rect": cv2.MORPH_RECT, "cross": cv2.MORPH_CROSS,
+              "ellipse": cv2.MORPH_ELLIPSE, "diamond": cv2.MORPH_DIAMOND}
+    for (name, code), size in product(shapes.items(), ((1, 8), (5, 1), (2, 2), (4, 5), (7, 45))):
+        anchor = (size[0] - 1, 0)
+        result = execute(exe, "mask", 1, 1, 1, *size, *anchor, 0, "constant", -1, "erode", name, 1, 0)
+        actual = np.fromstring(result.stdout, dtype=np.int32, sep=" ")
+        expected = cv2.getStructuringElement(code, size, anchor)
+        np.testing.assert_array_equal(actual, expected.ravel(), err_msg=str((name, size, anchor)))
     assert execute(exe, "errors", *([0] * 14)).stdout.strip() == "5"
-    print(f"PASS {len(cases)} Gray8 OpenCV cases and five pre-write rejection checks")
+    print(f"PASS {len(cases)} Gray8 OpenCV cases, 20 structuring masks and five pre-write rejection checks")
     if mem_driver is not None:
         guard = re.compile(r"mem: alloc=(\d+) free=\d+ live=(\d+) peak=(\d+)")
         counts = []
