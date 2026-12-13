@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+
+def _morph_border_index(at: int, length: int, mode: int) -> int:
+    if 0 <= at and at < length:
+        return at
+    if mode == 0:
+        return -1
+    if mode == 1:
+        return 0 if at < 0 else length - 1
+    if length == 1:
+        return 0
+    period: int = 2 * length - 2 * int(mode == 3)
+    reflected: int = at % period
+    if reflected < 0:
+        reflected += period
+    if reflected < length:
+        return reflected
+    return period - reflected - int(mode == 2)
+
+
+def _morph_axis_map(positions: list[int], length: int, window: int, anchor: int,
+                    border: int, step: int) -> None:
+    extent: int = length + window - 1
+    positions.resize(extent)
+    for i in range(extent):
+        mapped: int = _morph_border_index(i - anchor, length, border)
+        positions[i] = -1 if mapped < 0 else mapped * step
+
+
+def _morph_axis_line(source: bytearray, output: bytearray, prefix: bytearray, suffix: bytearray,
+                     positions: list[int], start: int, dest: int, dest_step: int, length: int,
+                     window: int, invert: int, padding: int) -> None:
+    limit: int = length + window - 1
+    block: int = 0
+    while block < limit:
+        end: int = min(block + window, limit)
+        maximum: int = 0
+        for i in range(block, end):
+            index: int = positions[i]
+            sample: int = padding if index < 0 else int(source[start + index]) ^ invert
+            maximum = max(maximum, sample)
+            prefix[i] = u8(maximum)
+        maximum = 0
+        j: int = end - 1
+        while j >= block:
+            offset: int = positions[j]
+            value: int = padding if offset < 0 else int(source[start + offset]) ^ invert
+            maximum = max(maximum, value)
+            suffix[j] = u8(maximum)
+            j -= 1
+        block = end
+    right: int = window - 1
+    for x in range(length):
+        output[dest] = u8(max(int(suffix[x]), int(prefix[right + x])) ^ invert)
+        dest += dest_step
+
+
+def _morph_rows_copy(source: bytearray, output: bytearray, width: int, height: int, stride: int) -> None:
+    if stride == width:
+        output.copy_from(source, 0, 0, width * height)
+    else:
+        for y in range(height):
+            output.copy_from(source, y * stride, y * width, width)
+
+
+def _morph_rectangle(data: bytearray, out: bytearray, plane: bytearray, prefix: bytearray, suffix: bytearray,
+                     positions: list[int], width: int, height: int, stride: int, kw: int, kh: int,
+                     anchor_x: int, anchor_y: int, border: int, padding: int, invert: int) -> None:
+    if kw == 1 and kh == 1:
+        _morph_rows_copy(data, out, width, height, stride)
+        return
+    plane.resize(width * height)
+    if kw == 1:
+        _morph_rows_copy(data, plane, width, height, stride)
+    else:
+        prefix.resize(width + kw - 1)
+        suffix.resize(width + kw - 1)
+        _morph_axis_map(positions, width, kw, anchor_x, border, 1)
+        for y in range(height):
+            _morph_axis_line(data, plane, prefix, suffix, positions, y * stride, y * width, 1,
+                             width, kw, invert, padding)
+    if kh == 1:
+        out.copy_from(plane, 0, 0, width * height)
+    else:
+        prefix.resize(height + kh - 1)
+        suffix.resize(height + kh - 1)
+        _morph_axis_map(positions, height, kh, anchor_y, border, width)
+        for x in range(width):
+            _morph_axis_line(plane, out, prefix, suffix, positions, x, x, width, height, kh, invert, padding)

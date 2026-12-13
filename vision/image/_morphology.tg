@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from ._morphology_rect import _morph_border_index, _morph_rectangle, _morph_rows_copy
+from ._shape import _plane_row_bytes
+
+
+_MORPH_EXTENT: int = 65535
+_MORPH_PIXELS: int = 67108864
+
+
+class MorphologyKernel:
+    """Flat element with an anchor. An empty mask describes a full rectangle."""
+    _width: int
+    _height: int
+    _anchor_x: int
+    _anchor_y: int
+    _rectangle: bool
+    _dx: list[int]
+    _dy: list[int]
+
+    def __init__(self, width: int, height: int, mask: bytearray, anchor_x: int = -1, anchor_y: int = -1) -> None:
+        if width < 1 or height < 1 or width > _MORPH_EXTENT or height > _MORPH_EXTENT:
+            raise ValueError("invalid morphology kernel dimensions")
+        x: int = width // 2 if anchor_x == -1 else anchor_x
+        y: int = height // 2 if anchor_y == -1 else anchor_y
+        if x < 0 or x >= width or y < 0 or y >= height:
+            raise ValueError("morphology anchor is outside its kernel")
+        area: int = width * height
+        if len(mask) and (len(mask) != area or area > _MORPH_PIXELS):
+            raise ValueError("morphology mask does not match its dimensions")
+        self._width = width
+        self._height = height
+        self._anchor_x = x
+        self._anchor_y = y
+        self._dx = []
+        self._dy = []
+        self._rectangle = len(mask) == 0
+        if not self._rectangle:
+            self._build_offsets(mask, area)
+
+    def _build_offsets(self, mask: bytearray, area: int) -> None:
+        active: int = 0
+        for i in range(area):
+            active += int(mask[i] != u8(0))
+        if active == 0:
+            raise ValueError("morphology mask has no active entries")
+        self._rectangle = active == area
+        if not self._rectangle:
+            self._dx.resize(active)
+            self._dy.resize(active)
+            j: int = 0
+            for k in range(area):
+                if mask[k] != u8(0):
+                    self._dx[j] = k % self._width - self._anchor_x
+                    self._dy[j] = k // self._width - self._anchor_y
+                    j += 1
+
+
+def rectangle_morphology_kernel(width: int, height: int, anchor_x: int = -1, anchor_y: int = -1) -> MorphologyKernel:
+    """Construct a full rectangular window without storing its mask."""
+    mask: bytearray = bytearray(0)
+    return MorphologyKernel(width, height, mask, anchor_x, anchor_y)
+
+
+class MorphologyWorkspace:
+    """Reusable exclusive scratch for Gray8 morphology."""
+    _plane: bytearray
+    _prefix: bytearray
+    _suffix: bytearray
+    _positions: list[int]
+    _one: bytearray
+    _two: bytearray
+    _repeat_a: bytearray
+    _repeat_b: bytearray
+
+    def __init__(self) -> None:
+        self._plane = bytearray(0)
+        self._prefix = bytearray(0)
+        self._suffix = bytearray(0)
+        self._positions = []
+        self._one = bytearray(0)
+        self._two = bytearray(0)
+        self._repeat_a = bytearray(0)
+        self._repeat_b = bytearray(0)
+
+
+def _morph_sparse(data: bytearray, out: bytearray, width: int, height: int, stride: int,
+                  dx: list[int], dy: list[int], border: int, padding: int, invert: int) -> None:
+    pos: int = 0
+    for y in range(height):
+        for x in range(width):
+            highest: int = 0
+            for tap in range(len(dx)):
+                col: int = _morph_border_index(x + dx[tap], width, border)
+                row: int = _morph_border_index(y + dy[tap], height, border)
+                value: int = padding if col < 0 or row < 0 else int(data[row * stride + col]) ^ invert
+                highest = max(highest, value)
+                if highest == 255:
+                    break
+            out[pos] = u8(highest ^ invert)
+            pos += 1
+
+
+def _morph_pass(data: bytearray, out: bytearray, w: int, h: int, stride: int,
+                kernel: MorphologyKernel, work: MorphologyWorkspace, iterations: int,
+                border: int, border_value: int, erode: bool) -> None:
+    invert: int = 255 * int(erode)
+    padding: int = 0 if border_value < 0 else border_value ^ invert
+    if kernel._rectangle:
+        wx: int = 1 + (kernel._width - 1) * iterations
+        wy: int = 1 + (kernel._height - 1) * iterations
+        _morph_rectangle(data, out, work._plane, work._prefix, work._suffix, work._positions,
+                         w, h, stride, wx, wy, kernel._anchor_x * iterations, kernel._anchor_y * iterations,
+                         border, padding, invert)
+        return
+    if iterations == 0:
+        _morph_rows_copy(data, out, w, h, stride)
+        return
+    work._repeat_a.resize(w * h)
+    if iterations > 1:
+        work._repeat_b.resize(w * h)
+    _morph_sparse(data, work._repeat_a, w, h, stride, kernel._dx, kernel._dy, border, padding, invert)
+    for step in range(1, iterations):
+        if (step & 1) == 1:
+            _morph_sparse(work._repeat_a, work._repeat_b, w, h, w, kernel._dx, kernel._dy, border, padding, invert)
+        else:
+            _morph_sparse(work._repeat_b, work._repeat_a, w, h, w, kernel._dx, kernel._dy, border, padding, invert)
+    if (iterations & 1) == 1:
+        out.copy_from(work._repeat_a, 0, 0, w * h)
+    else:
+        out.copy_from(work._repeat_b, 0, 0, w * h)
+
+
+def _morph_subtract(a: bytearray, b: bytearray, out: bytearray, w: int, h: int, astride: int, bstride: int) -> None:
+    for y in range(h):
+        ai: int = y * astride
+        bi: int = y * bstride
+        dst: int = y * w
+        for x in range(w):
+            out[dst + x] = u8(max(0, int(a[ai + x]) - int(b[bi + x])))
+
+
+def _morph_border_code(border: str) -> int:
+    if border == "constant":
+        return 0
+    if border == "replicate":
+        return 1
+    if border == "reflect":
+        return 2
+    if border == "reflect101":
+        return 3
+    raise ValueError("unsupported morphology border mode")
+
+
+def morphology_gray8_into(data: bytearray, out: bytearray, width: int, height: int, stride: int,
+                          kernel: MorphologyKernel, work: MorphologyWorkspace, operation: str,
+                          iterations: int = 1, border: str = "constant", border_value: int = -1) -> None:
+    """Write a Gray8 operation to the packed output prefix, allowing source aliasing."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    if width > _MORPH_PIXELS // height or width > len(out) // height:
+        raise ValueError("morphology output storage or pixel count is invalid")
+    if iterations < 0 or iterations > 1024 or border_value < -1 or border_value > 255:
+        raise ValueError("morphology iterations or border value are invalid")
+    if kernel._rectangle and (iterations * (kernel._width - 1) >= _MORPH_EXTENT
+                             or iterations * (kernel._height - 1) >= _MORPH_EXTENT):
+        raise ValueError("effective morphology kernel is too wide or tall")
+    mode: int = _morph_border_code(border)
+    if operation == "erode" or operation == "dilate":
+        _morph_pass(data, out, width, height, stride, kernel, work, iterations, mode, border_value, operation == "erode")
+        return
+    if operation != "open" and operation != "close" and operation != "gradient" and operation != "tophat" and operation != "blackhat":
+        raise ValueError("unsupported morphology operation")
+    work._one.resize(width * height)
+    erode_first: bool = operation == "open" or operation == "tophat" or operation == "gradient"
+    _morph_pass(data, work._one, width, height, stride, kernel, work, iterations, mode, border_value, erode_first)
+    if operation == "open" or operation == "close":
+        _morph_pass(work._one, out, width, height, width, kernel, work, iterations, mode, border_value, not erode_first)
+        return
+    work._two.resize(width * height)
+    if operation == "gradient":
+        _morph_pass(data, work._two, width, height, stride, kernel, work, iterations, mode, border_value, False)
+        _morph_subtract(work._two, work._one, out, width, height, width, width)
+    else:
+        _morph_pass(work._one, work._two, width, height, width, kernel, work, iterations, mode, border_value, not erode_first)
+        if operation == "tophat":
+            _morph_subtract(data, work._two, out, width, height, stride, width)
+        else:
+            _morph_subtract(work._two, data, out, width, height, width, stride)
+
+
+def morphology_gray8(data: bytearray, width: int, height: int, stride: int, kernel: MorphologyKernel,
+                     operation: str, iterations: int = 1, border: str = "constant",
+                     border_value: int = -1) -> bytearray:
+    """Return an owned Gray8 morphology result."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    if width > _MORPH_PIXELS // height:
+        raise ValueError("morphology pixel budget exceeded")
+    out: bytearray = bytearray(width * height)
+    work: MorphologyWorkspace = MorphologyWorkspace()
+    morphology_gray8_into(data, out, width, height, stride, kernel, work, operation, iterations, border, border_value)
+    return out

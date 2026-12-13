@@ -4,4 +4,5 @@ from ._components_packed import component_stats_gray8_packed
 from ._contrast import robust_contrast_gray8, robust_contrast_gray8_into
 from ._match import TemplateMatch, find_template
 from ._match_nms import CorrelationMatch
+from ._morphology import MorphologyKernel, MorphologyWorkspace, morphology_gray8, morphology_gray8_into, rectangle_morphology_kernel
 from ._template_correlation import match_template_gray8
