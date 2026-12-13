@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from vision import DifferenceBounds, difference_bounds_u8
+
+
+def _check_difference() -> None:
+    before: bytearray = bytearray(24)
+    after: bytearray = bytearray(27)
+    before[7] = u8(255)
+    after[8] = u8(255)
+    before[10] = u8(106)
+    after[11] = u8(100)
+    before[14] = u8(200)
+    after[15] = u8(192)
+    before[21] = u8(215)
+    after[23] = u8(238)
+    changed: DifferenceBounds = difference_bounds_u8(before, after, 6, 3, 8, 9, tolerance=8)
+    assert changed.count == 1
+    assert changed.x == 5 and changed.y == 2
+    assert changed.width == 1 and changed.height == 1
+    same: DifferenceBounds = difference_bounds_u8(before, before, 6, 3, 8, 8)
+    assert same.count == 0 and same.x == 0 and same.y == 0 and same.width == 0 and same.height == 0
+    print("Gray8 difference OK")
+
+
+_check_difference()

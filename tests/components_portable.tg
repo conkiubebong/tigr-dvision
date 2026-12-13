@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from vision import MaskComponent, MaskComponents, component_stats_gray8
+
+
+def _check() -> None:
+    mask: bytearray = bytearray(15)
+    mask[0] = u8(129)
+    mask[4] = u8(255)
+    mask[5] = u8(255)
+    mask[6] = u8(255)
+    mask[14] = u8(255)
+    eight: MaskComponents = component_stats_gray8(mask, 4, 3, 5)
+    assert eight.count == 1
+    region: MaskComponent = eight.at(0)
+    assert region.x == 0 and region.y == 0 and region.width == 2 and region.height == 2
+    assert region.area == 3 and region.sum_x == 1 and region.sum_y == 2
+
+    mask[5] = u8(0)
+    four: MaskComponents = component_stats_gray8(mask, 4, 3, 5, 4)
+    assert four.count == 2
+    first: MaskComponent = four.at(0)
+    second: MaskComponent = four.at(1)
+    assert first.area == 1 and first.sum_x == 0 and first.sum_y == 0
+    assert second.area == 1 and second.sum_x == 1 and second.sum_y == 1
+    filtered: MaskComponents = component_stats_gray8(mask, 4, 3, 5, 4, 2)
+    assert filtered.count == 0
+    high: MaskComponents = component_stats_gray8(mask, 4, 3, 5, threshold=130)
+    assert high.count == 1
+    only_high: MaskComponent = high.at(0)
+    assert only_high.x == 1 and only_high.y == 1 and only_high.area == 1
+    full: MaskComponents = component_stats_gray8(mask, 4, 3, 5, threshold=0)
+    assert full.count == 1
+    all_pixels: MaskComponent = full.at(0)
+    assert all_pixels.area == 12 and all_pixels.sum_x == 18 and all_pixels.sum_y == 12
+    print("PASS portable Gray8 mask component statistics")
+
+
+_check()

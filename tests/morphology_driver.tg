@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import sys
+from vision.image import MorphologyKernel, MorphologyWorkspace, morphology_gray8, morphology_gray8_into, structuring_element_gray8
+
+
+def _mask(pattern: str) -> bytearray:
+    result: bytearray = bytearray(0 if pattern == "rect" else len(pattern))
+    for i in range(len(result)):
+        result[i] = u8(int(pattern[i] == "1"))
+    return result
+
+
+def _pixels(size: int, seed: int) -> bytearray:
+    result: bytearray = bytearray(size)
+    state: int = seed
+    for i in range(size):
+        state = state * 48271 % 2147483647
+        result[i] = u8((state >> 10) & 255)
+    return result
+
+
+def _errors() -> None:
+    mask: bytearray = bytearray(0)
+    kernel: MorphologyKernel = MorphologyKernel(5, 3, mask)
+    work: MorphologyWorkspace = MorphologyWorkspace()
+    source: bytearray = bytearray(6)
+    out: bytearray = bytearray(8)
+    for i in range(len(out)):
+        out[i] = u8(239)
+    rejected: int = 0
+    try:
+        morphology_gray8_into(source, out, 3, 2, 3, kernel, work, "wrong")
+    except ValueError:
+        rejected += 1
+    try:
+        morphology_gray8_into(source, out, 3, 2, 3, kernel, work, "erode", border="wrong")
+    except ValueError:
+        rejected += 1
+    try:
+        morphology_gray8_into(source, out, 3, 2, 2, kernel, work, "erode")
+    except ValueError:
+        rejected += 1
+    try:
+        morphology_gray8_into(source, out, 3, 2, 3, kernel, work, "erode", iterations=-1)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_mask: bytearray = bytearray(9)
+        invalid: MorphologyKernel = MorphologyKernel(3, 3, bad_mask)
+        print(invalid._width)
+    except ValueError:
+        rejected += 1
+    assert rejected == 5
+    for j in range(len(out)):
+        assert out[j] == u8(239)
+    print(rejected)
+
+
+def _emit(result: bytearray) -> None:
+    for i in range(len(result)):
+        print(int(result[i]))
+
+
+def _run(args: list[str]) -> None:
+    first: int = len(args) - 15
+    mode: str = args[first]
+    if mode == "errors":
+        _errors()
+        return
+    w: int = int(args[first + 1])
+    h: int = int(args[first + 2])
+    stride: int = int(args[first + 3])
+    kw: int = int(args[first + 4])
+    kh: int = int(args[first + 5])
+    ax: int = int(args[first + 6])
+    ay: int = int(args[first + 7])
+    iterations: int = int(args[first + 8])
+    border: str = args[first + 9]
+    value: int = int(args[first + 10])
+    op: str = args[first + 11]
+    pattern: str = args[first + 12]
+    seed: int = int(args[first + 13])
+    repetitions: int = int(args[first + 14])
+    if mode == "mask":
+        generated: bytearray = structuring_element_gray8(pattern, kw, kh, ax, ay)
+        _emit(generated)
+        return
+    mask: bytearray = _mask(pattern)
+    kernel: MorphologyKernel = MorphologyKernel(kw, kh, mask, ax, ay)
+    input: bytearray = _pixels(stride * h + 3, seed)
+    if mode == "return":
+        result: bytearray = morphology_gray8(input, w, h, stride, kernel, op, iterations, border, value)
+        _emit(result)
+        return
+    work: MorphologyWorkspace = MorphologyWorkspace()
+    if mode == "alias":
+        morphology_gray8_into(input, input, w, h, stride, kernel, work, op, iterations, border, value)
+        _emit(input)
+        return
+    out: bytearray = bytearray(w * h + 3)
+    for i in range(w * h, len(out)):
+        out[i] = u8(209)
+    morphology_gray8_into(input, out, w, h, stride, kernel, work, op, iterations, border, value)
+    if mode == "repeat":
+        for repeat in range(repetitions):
+            morphology_gray8_into(input, out, w, h, stride, kernel, work, op, iterations, border, value)
+        print(int(out[0]), int(out[w * h - 1]))
+    else:
+        _emit(out)
+
+
+_run(sys.argv)

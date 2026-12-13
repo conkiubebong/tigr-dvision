@@ -134,6 +134,48 @@ def verify_reduced_contrast(driver, folder):
 
 
 
+def verify_noisy_match(driver, folder):
+    rng = np.random.default_rng(12879)
+    height, width = 21, 19
+    template = rng.integers(0, 256, (height, width), dtype=np.uint8)
+    source = rng.integers(0, 256, (54, 65), dtype=np.uint8)
+    noise = rng.integers(-5, 6, template.shape)
+    better = np.clip(template.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+    extra = rng.integers(-2, 3, template.shape)
+    earlier = np.clip(template.astype(np.int16) + noise + extra, 0, 255).astype(np.uint8)
+    source[2:2 + height, 2:2 + width] = earlier
+    source[31:31 + height, 4:4 + width] = better
+    source[31:31 + height, 43:43 + width] = better
+    scores = exhaustive_scores(source, template)
+    assert scores[31, 4] == scores[31, 43] > scores[2, 2] > 0.998
+    confidence = scores[31, 4]
+    for floor in (0.85, confidence - 0.000002, confidence + 0.000002):
+        hits = observed(driver, folder, source, template, floor, False, 0.3)
+        if floor < confidence:
+            assert len(hits) == 1 and hits[0][:2] == (4, 31)
+            assert abs(hits[0][2] - confidence) < 0.000001
+        else:
+            assert hits == []
+
+
+def verify_dense_order(driver, folder):
+    rng = np.random.default_rng(791)
+    template = rng.integers(0, 256, (2, 3), dtype=np.uint8)
+    image = rng.integers(0, 256, (35, 53), dtype=np.uint8)
+    scores = exhaustive_scores(image, template)
+    threshold = 0.2
+    expected = sorted(
+        (-float(scores[y, x]), y, x)
+        for y, x in np.ndindex(scores.shape)
+        if scores[y, x] >= threshold
+    )
+    assert len(expected) > 400
+    actual = observed(driver, folder, image, template, threshold, True, 1.0)
+    assert [(y, x) for x, y, _ in actual] == [(y, x) for _, y, x in expected]
+    assert all(abs(score + negative) <= 0.000001
+               for (_, _, score), (negative, _, _) in zip(actual, expected))
+
+
 def verify(driver, folder):
     random = np.random.default_rng(203)
     for rows, cols in ((6, 7), (17, 19), (33, 29), (6, 64)):
@@ -166,4 +208,6 @@ if __name__ == "__main__":
         verify(args.driver.resolve(), Path(directory))
         verify_screened(args.driver.resolve(), Path(directory))
         verify_reduced_contrast(args.driver.resolve(), Path(directory))
+        verify_noisy_match(args.driver.resolve(), Path(directory))
+        verify_dense_order(args.driver.resolve(), Path(directory))
     print("PASS OpenCV correlation scores and detections, NMS, affine brightness, padding and flat templates")

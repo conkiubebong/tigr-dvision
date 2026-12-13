@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 from math import sqrt
 from ._affine_peak import _PeakAnchors, _affine_peak
-from ._affine_screen import _ScreenSeed, _ScreenTemplate, _screen_seed, _scan_screened
+from ._affine_screen import _ScreenSeed, _ScreenTemplate, _equal_value_pairs, _noisy_seed, _screen_seed, _scan_screened
 from ._shape import _plane_row_bytes
-from ._match_nms import CorrelationMatch, _apply_nms, _constant_matches, _negative_score
+from ._match_nms import CorrelationMatch, _MatchBuffer, _apply_nms, _constant_matches, _ordered_matches
 
 
 _SCREEN_MIN_COUNT: int = 64
 _SCREEN_MAX_COUNT: int = 1048576
 _SCREEN_RESIDUAL_BUDGET: float = 0.0625
+_NOISY_RESIDUAL_BUDGET: float = 2.0
 
 
 class _CorrTemplate:
@@ -133,14 +134,13 @@ def _score(image: bytearray, at: int, stride: int, needle: bytearray, t: _CorrTe
 
 
 def _correlate(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
-               t: _CorrTemplate, threshold: float, find_all: bool) -> list[CorrelationMatch]:
-    result: list[CorrelationMatch] = []
+               t: _CorrTemplate, threshold: float, find_all: bool) -> _MatchBuffer:
+    result: _MatchBuffer = _MatchBuffer()
     columns: _Columns = _Columns(image, width, t.height, stride)
     last_y: int = height - t.height
     last_x: int = width - t.width
     best_score: float = -2.0
-    best_x: int = -1
-    best_y: int = -1
+    best_offset: int = -1
     limit: float = threshold
     for y in range(last_y + 1):
         total: int = 0
@@ -153,13 +153,12 @@ def _correlate(image: bytearray, width: int, height: int, stride: int, needle: b
             score: float = _score(image, offset + x, stride, needle, t, total, squared, limit)
             if score >= limit:
                 if find_all:
-                    result.append(CorrelationMatch(x, y, score))
+                    result.append(offset + x, score)
                 elif score > best_score:
-                    best_x = x
-                    best_y = y
+                    best_offset = offset + x
                     best_score = score
                     if score == 1.0:
-                        result.append(CorrelationMatch(x, y, score))
+                        result.append(offset + x, score)
                         return result
                     limit = max(threshold, best_score)
             if x < last_x:
@@ -167,8 +166,8 @@ def _correlate(image: bytearray, width: int, height: int, stride: int, needle: b
                 squared += columns.squares[x + t.width] - columns.squares[x]
         if y < last_y:
             columns.advance(image, width, stride, y, t.height)
-    if not find_all and best_x >= 0:
-        result.append(CorrelationMatch(best_x, best_y, best_score))
+    if not find_all and best_offset >= 0:
+        result.append(best_offset, best_score)
     return result
 
 
@@ -178,38 +177,48 @@ def _screen_floor(count: int) -> float:
     return sqrt(1.0 - _SCREEN_RESIDUAL_BUDGET / float(count))
 
 
-def _perfect(offset: int, stride: int) -> list[CorrelationMatch]:
-    result: list[CorrelationMatch] = []
-    result.append(CorrelationMatch(offset % stride, offset // stride, 1.0))
+def _perfect(offset: int) -> _MatchBuffer:
+    result: _MatchBuffer = _MatchBuffer()
+    result.append(offset, 1.0)
     return result
 
 
 def _best_candidates(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
-                     t: _CorrTemplate, threshold: float) -> list[CorrelationMatch]:
+                     t: _CorrTemplate, threshold: float) -> _MatchBuffer:
     anchors: _PeakAnchors = _PeakAnchors(needle, t.width, t.height, t.stride, stride)
     if t.count >= _SCREEN_MIN_COUNT and t.count <= _SCREEN_MAX_COUNT:
         screen: _ScreenTemplate = _ScreenTemplate(needle, t.width, t.height, t.stride)
+        no_pairs: list[int] = []
         seed_floor: float = _screen_floor(t.count)
         if threshold >= seed_floor:
-            return _scan_screened(image, width, height, stride, needle, screen, anchors, threshold, False)
+            return _scan_screened(image, width, height, stride, needle, screen, anchors, threshold, False, no_pairs)
         seed: _ScreenSeed = _screen_seed(image, width, height, stride, needle, screen, anchors, seed_floor)
         if seed.perfect:
-            return _perfect(seed.offset, stride)
+            return _perfect(seed.offset)
         if seed.score >= threshold:
-            return _scan_screened(image, width, height, stride, needle, screen, anchors, seed.score, False)
+            return _scan_screened(image, width, height, stride, needle, screen, anchors, seed.score, False, no_pairs)
+        pairs: list[int] = _equal_value_pairs(needle, screen, stride)
+        noisy_floor: float = sqrt(1.0 - _NOISY_RESIDUAL_BUDGET / float(t.count))
+        if len(pairs) >= 8:
+            if threshold >= noisy_floor:
+                return _scan_screened(image, width, height, stride, needle, screen, anchors, threshold, False, pairs)
+            noisy_score: float = _noisy_seed(image, width, height, stride, needle, screen, anchors, pairs, noisy_floor)
+            if noisy_score >= threshold:
+                return _scan_screened(image, width, height, stride, needle, screen, anchors, noisy_score, False, pairs)
     else:
         peak: int = _affine_peak(image, width, height, stride, needle, t.width, t.height, t.stride, anchors)
         if peak >= 0:
-            return _perfect(peak, stride)
+            return _perfect(peak)
     return _correlate(image, width, height, stride, needle, t, threshold, False)
 
 
 def _all_candidates(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
-                    t: _CorrTemplate, threshold: float) -> list[CorrelationMatch]:
+                    t: _CorrTemplate, threshold: float) -> _MatchBuffer:
     if t.count >= _SCREEN_MIN_COUNT and t.count <= _SCREEN_MAX_COUNT and threshold >= _screen_floor(t.count):
         screen: _ScreenTemplate = _ScreenTemplate(needle, t.width, t.height, t.stride)
         anchors: _PeakAnchors = _PeakAnchors(needle, t.width, t.height, t.stride, stride)
-        return _scan_screened(image, width, height, stride, needle, screen, anchors, threshold, True)
+        no_pairs: list[int] = []
+        return _scan_screened(image, width, height, stride, needle, screen, anchors, threshold, True, no_pairs)
     return _correlate(image, width, height, stride, needle, t, threshold, True)
 
 
@@ -238,9 +247,9 @@ def match_template_gray8(image: bytearray, width: int, height: int, stride: int,
     if t.energy == 0.0:
         return _constant_matches(needle_width, needle_height, last_x, last_y, find_all, nms_threshold)
     if not find_all:
-        return _best_candidates(image, width, height, stride, needle, t, threshold)
-    candidates: list[CorrelationMatch] = _all_candidates(image, width, height, stride, needle, t, threshold)
-    if nms_threshold == 1.0 or (needle_width == 1 and needle_height == 1) or len(candidates) <= 1:
-        candidates.sort(key=_negative_score)
-        return candidates
-    return _apply_nms(candidates, needle_width, needle_height, last_x, last_y, nms_threshold)
+        best: _MatchBuffer = _best_candidates(image, width, height, stride, needle, t, threshold)
+        return _ordered_matches(best, stride)
+    candidates: _MatchBuffer = _all_candidates(image, width, height, stride, needle, t, threshold)
+    if nms_threshold == 1.0 or (needle_width == 1 and needle_height == 1) or len(candidates.offsets) <= 1:
+        return _ordered_matches(candidates, stride)
+    return _apply_nms(candidates, stride, needle_width, needle_height, last_x, last_y, nms_threshold)

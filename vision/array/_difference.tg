@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+
+class DifferenceBounds:
+    """Count and enclosing half-open rectangle of changed samples."""
+    count: int
+    x: int
+    y: int
+    width: int
+    height: int
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.height = 0
+
+
+def _check_difference(length: int, width: int, height: int, stride: int, tolerance: int) -> None:
+    if width < 1 or height < 1 or stride < width or height > length // stride:
+        raise ValueError("invalid byte array shape or storage")
+    if tolerance < 0 or tolerance > 255:
+        raise ValueError("difference tolerance must be in 0..255")
+
+
+def difference_bounds_u8(left: bytearray, right: bytearray, width: int, height: int,
+                         left_stride: int, right_stride: int, tolerance: int = 0) -> DifferenceBounds:
+    """Find where abs(left - right) exceeds tolerance, ignoring row padding.
+
+    Both borrowed buffers must contain all padded rows. Results are in
+    zero-based coordinates. An empty result has five zero fields.
+    """
+    _check_difference(len(left), width, height, left_stride, tolerance)
+    _check_difference(len(right), width, height, right_stride, tolerance)
+    result: DifferenceBounds = DifferenceBounds()
+    if tolerance == 255:
+        return result
+    min_x: int = width
+    max_x: int = -1
+    for y in range(height):
+        a: int = y * left_stride
+        b: int = y * right_stride
+        first: int = width
+        last: int = -1
+        for x in range(width):
+            delta: int = int(left[a + x]) - int(right[b + x])
+            if delta > tolerance or delta < -tolerance:
+                first = min(first, x)
+                last = x
+                result.count += 1
+        if last >= 0:
+            if result.height == 0:
+                result.y = y
+            result.height = y - result.y + 1
+            min_x = min(min_x, first)
+            max_x = max(max_x, last)
+    if result.count != 0:
+        result.x = min_x
+        result.width = max_x - min_x + 1
+    return result

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+from vision import DifferenceBounds
+from vision.simd import difference_bounds_u8_simd
+
+
+def _reject_invalid() -> None:
+    rejected: int = 0
+    try:
+        a: DifferenceBounds = difference_bounds_u8_simd(1, 4, 1, 4, 2, 2, 2, 3)
+    except ValueError:
+        rejected += 1
+    try:
+        b: DifferenceBounds = difference_bounds_u8_simd(0, 4, 1, 4, 2, 2, 2, 2)
+    except ValueError:
+        rejected += 1
+    try:
+        c: DifferenceBounds = difference_bounds_u8_simd(1, 4, 1, 4, 2, 2, 2, 2, -1)
+    except ValueError:
+        rejected += 1
+    assert rejected == 3
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 1] == "check":
+        _reject_invalid()
+        return
+    at: int = len(args) - 7
+    raw_a: list[int] = fs.read_bytes(args[at])
+    raw_b: list[int] = fs.read_bytes(args[at + 1])
+    width: int = int(args[at + 2])
+    height: int = int(args[at + 3])
+    stride_a: int = int(args[at + 4])
+    stride_b: int = int(args[at + 5])
+    tolerance: int = int(args[at + 6])
+    a: int = mem.alloc(len(raw_a) + 1)
+    b: int = mem.alloc(len(raw_b) + 3)
+    try:
+        mem.write_u8s(a + 1, raw_a, 0, len(raw_a))
+        mem.write_u8s(b + 3, raw_b, 0, len(raw_b))
+        box: DifferenceBounds = difference_bounds_u8_simd(
+            a + 1, len(raw_a), b + 3, len(raw_b), width, height, stride_a, stride_b, tolerance)
+        print(box.count, box.x, box.y, box.width, box.height)
+    finally:
+        mem.free(b)
+        mem.free(a)
+
+
+_run(sys.argv)

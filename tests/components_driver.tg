@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+from vision import MaskComponent, MaskComponents, component_stats_gray8, component_stats_gray8_packed
+
+
+def _invalid_inputs() -> None:
+    data: bytearray = bytearray(4)
+    rejected: int = 0
+    try:
+        short: MaskComponents = component_stats_gray8(data, 3, 2, 3)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_threshold: MaskComponents = component_stats_gray8(data, 2, 2, 2, threshold=-1)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_packed_threshold: MaskComponents = component_stats_gray8_packed(1, 4, 2, 2, 2, threshold=256)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_connectivity: MaskComponents = component_stats_gray8(data, 2, 2, 2, 6)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_area: MaskComponents = component_stats_gray8(data, 2, 2, 2, 4, 0)
+    except ValueError:
+        rejected += 1
+    try:
+        null_buffer: MaskComponents = component_stats_gray8_packed(0, 4, 2, 2, 2)
+    except ValueError:
+        rejected += 1
+    try:
+        too_wide: MaskComponents = component_stats_gray8_packed(1, 1048577, 1048577, 1, 1048577)
+    except ValueError:
+        rejected += 1
+    try:
+        too_large: MaskComponents = component_stats_gray8_packed(1, 67108865, 1, 67108865, 1)
+    except ValueError:
+        rejected += 1
+    valid: MaskComponents = component_stats_gray8(data, 2, 2, 2)
+    try:
+        invalid_index: MaskComponent = valid.at(0)
+    except ValueError:
+        rejected += 1
+    assert rejected == 9
+
+
+def _print_runs(components: MaskComponents) -> None:
+    for i in range(components.count):
+        item: MaskComponent = components.at(i)
+        print(item.x, item.y, item.width, item.height, item.area, item.sum_x, item.sum_y)
+
+
+def _cross_check(checked: MaskComponents, direct: MaskComponents) -> None:
+    assert checked.count == direct.count
+    for i in range(checked.count):
+        left: MaskComponent = checked.at(i)
+        right: MaskComponent = direct.at(i)
+        assert left.x == right.x and left.y == right.y and left.width == right.width
+        assert left.height == right.height and left.area == right.area
+        assert left.sum_x == right.sum_x and left.sum_y == right.sum_y
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 1] == "check":
+        _invalid_inputs()
+        return
+    at: int = len(args) - 7
+    raw: list[int] = fs.read_bytes(args[at])
+    data: bytearray = bytearray(len(raw))
+    for i in range(len(raw)):
+        data[i] = u8(raw[i])
+    width: int = int(args[at + 1])
+    height: int = int(args[at + 2])
+    stride: int = int(args[at + 3])
+    connectivity: int = int(args[at + 4])
+    min_area: int = int(args[at + 5])
+    threshold: int = int(args[at + 6])
+    checked: MaskComponents = component_stats_gray8(data, width, height, stride, connectivity, min_area, threshold)
+    packed: int = mem.alloc(len(raw) + 1)
+    try:
+        mem.write_u8s(packed + 1, raw, 0, len(raw))
+        direct: MaskComponents = component_stats_gray8_packed(
+            packed + 1, len(data), width, height, stride, connectivity, min_area, threshold)
+        _cross_check(checked, direct)
+    finally:
+        mem.free(packed)
+    for i in range(len(data)):
+        assert int(data[i]) == raw[i]
+    _print_runs(checked)
+
+
+_run(sys.argv)

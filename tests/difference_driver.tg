@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+from vision import DifferenceBounds, difference_bounds_u8, difference_bounds_u8_packed
+from vision.array._difference_packed import _difference_mask
+
+
+def _check_invalid() -> None:
+    data: bytearray = bytearray(4)
+    rejected: int = 0
+    try:
+        short: DifferenceBounds = difference_bounds_u8(data, data, 2, 2, 2, 3)
+    except ValueError:
+        rejected += 1
+    try:
+        empty: DifferenceBounds = difference_bounds_u8(data, data, 0, 2, 0, 0)
+    except ValueError:
+        rejected += 1
+    try:
+        limit: DifferenceBounds = difference_bounds_u8(data, data, 2, 2, 2, 2, 256)
+    except ValueError:
+        rejected += 1
+    try:
+        null: DifferenceBounds = difference_bounds_u8_packed(1, 4, 0, 4, 2, 2, 2, 2, 255)
+    except ValueError:
+        rejected += 1
+    try:
+        bad_stride: DifferenceBounds = difference_bounds_u8_packed(1, 4, 1, 4, 2, 2, 2, 1)
+    except ValueError:
+        rejected += 1
+    assert rejected == 5
+
+
+def _check_lanes() -> None:
+    # Enumerate every ordered byte pair under every threshold. Each packed
+    # word of right-hand bytes crosses a range of differences.
+    ones: int = 0x0101010101010101
+    high: int = -9187201950435737472
+    a_word: int = mem.alloc(8)
+    b_word: int = mem.alloc(8)
+    expected: int = mem.alloc(8)
+    try:
+        for limit in range(1, 256):
+            combine: int = 0
+            if limit >= 128:
+                combine = high
+            low_limit: i64 = i64((limit & 127) * ones)
+            for a in range(256):
+                mem.fill(a_word, a, 8)
+                av: int = mem.read_u64(a_word)
+                for b in range(0, 256, 8):
+                    for lane in range(8):
+                        sample: int = b + lane
+                        mem.write_u8(b_word + lane, sample)
+                        selected: int = 0
+                        if abs(a - sample) >= limit:
+                            selected = 128
+                        mem.write_u8(expected + lane, selected)
+                    assert _difference_mask(av, mem.read_u64(b_word), low_limit, combine) == mem.read_u64(expected)
+    finally:
+        mem.free(expected)
+        mem.free(b_word)
+        mem.free(a_word)
+
+
+def _checked_copy(raw: list[int]) -> bytearray:
+    data: bytearray = bytearray(len(raw))
+    for i in range(len(raw)):
+        data[i] = u8(raw[i])
+    return data
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 1] == "check":
+        _check_invalid()
+        _check_lanes()
+        return
+    at: int = len(args) - 7
+    raw_a: list[int] = fs.read_bytes(args[at])
+    raw_b: list[int] = fs.read_bytes(args[at + 1])
+    width: int = int(args[at + 2])
+    height: int = int(args[at + 3])
+    stride_a: int = int(args[at + 4])
+    stride_b: int = int(args[at + 5])
+    tolerance: int = int(args[at + 6])
+    a: bytearray = _checked_copy(raw_a)
+    b: bytearray = _checked_copy(raw_b)
+    checked: DifferenceBounds = difference_bounds_u8(a, b, width, height, stride_a, stride_b, tolerance)
+    p: int = mem.alloc(len(raw_a) + 1)
+    q: int = mem.alloc(len(raw_b) + 3)
+    try:
+        mem.write_u8s(p + 1, raw_a, 0, len(raw_a))
+        mem.write_u8s(q + 3, raw_b, 0, len(raw_b))
+        packed: DifferenceBounds = difference_bounds_u8_packed(
+            p + 1, len(raw_a), q + 3, len(raw_b), width, height, stride_a, stride_b, tolerance)
+        assert packed.count == checked.count
+        assert packed.x == checked.x and packed.y == checked.y
+        assert packed.width == checked.width and packed.height == checked.height
+    finally:
+        mem.free(q)
+        mem.free(p)
+    print(checked.count, checked.x, checked.y, checked.width, checked.height)
+
+
+_run(sys.argv)
