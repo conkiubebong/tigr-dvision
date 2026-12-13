@@ -24,7 +24,13 @@
       "sha256": "59f3f1107a2ed58a6d036186dad4e84f1f453560f1989e00cfa11d19df10f394",
       "date": "2026-12-13",
       "dependencies": {}
+    },
+    "v0.1.2": {
+      "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.2/tigr-dvision-v0.1.2.zip",
+      "sha256": "44748ba8df7812046fb1c73f9742c085f451847249420d19cbedbe1fb76aa99c",
+      "date": "2026-12-13",
+      "dependencies": {}
     }
   },
-  "latest": "v0.1.1"
+  "latest": "v0.1.2"
 }
