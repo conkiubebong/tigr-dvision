@@ -121,7 +121,8 @@ def _score_order(scores: list[float]) -> list[int]:
 
 
 def _ordered_matches(candidates: _MatchBuffer, stride: int) -> list[CorrelationMatch]:
-    result: list[CorrelationMatch] = []
+    result: list[CorrelationMatch]
+    result = []
     if len(candidates.offsets) <= 1:
         if len(candidates.offsets) == 1:
             offset: int = candidates.offsets[0]
@@ -140,7 +141,8 @@ def _apply_nms(candidates: _MatchBuffer, stride: int, width: int, height: int, l
                threshold: float) -> list[CorrelationMatch]:
     order: list[int] = _score_order(candidates.scores)
     grid: _NmsGrid = _NmsGrid(width, height, last_x, last_y, threshold)
-    result: list[CorrelationMatch] = []
+    result: list[CorrelationMatch]
+    result = []
     for index in order:
         offset: int = candidates.offsets[index]
         y: int = offset // stride
@@ -150,7 +152,8 @@ def _apply_nms(candidates: _MatchBuffer, stride: int, width: int, height: int, l
 
 def _constant_matches(width: int, height: int, last_x: int, last_y: int, all: bool,
                       threshold: float) -> list[CorrelationMatch]:
-    result: list[CorrelationMatch] = []
+    result: list[CorrelationMatch]
+    result = []
     if not all:
         result.append(CorrelationMatch(0, 0, 1.0))
         return result
