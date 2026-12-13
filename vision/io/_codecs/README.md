@@ -16,6 +16,11 @@ The DEFLATE, checksum and hex dependencies use the same pinned sources
 as the DMIV integration. The license directory includes their original
 notices and the upstream zlib notice distributed with Tigr Deflate.
 DVision relocates TIFF dependency imports and inflates PNG scanlines
-into packed storage. It groups DEFLATE scratch tables in fields the current
+into packed storage. Sub, Average and Paeth track the previous reconstructed
+byte per channel lane. Paeth also keeps the upper-left byte in a local and
+computes the exact predictor with integer comparisons at the trisection points.
+[PNG filter definitions](https://www.w3.org/TR/png-3/#9Filters)
+
+DVision groups DEFLATE scratch tables in fields the current
 DaoMai compiler can release at the end of each decode. Decoder package initializers omit
 encoder exports. [Pinned PNG dependencies](https://github.com/conkiubebong/tigr-dmiv/blob/c204780c4d94250025bf4e36d4e7a10f9b724e9c/dmiv/_vendor/png/README.md)

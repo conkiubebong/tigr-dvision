@@ -65,16 +65,16 @@ def paeth(a, b, c):
     return min((a, b, c), key=lambda sample: abs(prediction - sample))
 
 
-def filtered_rgb(rgb):
+def filtered_rows(raster, bpp, first_filter=0):
     result = bytearray()
-    rows = rgb.reshape(rgb.shape[0], -1).tolist()
+    rows = np.ascontiguousarray(raster).view(np.uint8).reshape(raster.shape[0], -1).tolist()
     for y, row in enumerate(rows):
-        kind = y % 5
+        kind = (first_filter + y) % 5
         result.append(kind)
         for x, value in enumerate(row):
-            a = row[x - 3] if x >= 3 else 0
+            a = row[x - bpp] if x >= bpp else 0
             b = rows[y - 1][x] if y else 0
-            c = rows[y - 1][x - 3] if y and x >= 3 else 0
+            c = rows[y - 1][x - bpp] if y and x >= bpp else 0
             predictors = (0, a, b, (a + b) // 2, paeth(a, b, c))
             result.append((value - predictors[kind]) & 255)
     return result
@@ -86,9 +86,7 @@ def adam7(rgba):
                             (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)):
         reduced = rgba[y0::dy, x0::dx]
         if reduced.size:
-            for row in reduced:
-                result.append(0)
-                result.extend(row.tobytes())
+            result.extend(filtered_rows(reduced, 4, first_filter=(x0 + y0) % 5))
     return result
 
 
@@ -111,10 +109,10 @@ def png_cases(exe, root, rgb, alpha):
     expect(exe, path, "PNG", np.asarray(Image.open(path).convert("L")))
 
     path = root / "filters.png"
-    png_file(path, rgb.shape[1], rgb.shape[0], 8, 2, filtered_rgb(rgb))
+    png_file(path, rgb.shape[1], rgb.shape[0], 8, 2, filtered_rows(rgb, 3))
     expect(exe, path, "PNG", np.asarray(Image.open(path)))
     path = root / "stored.png"
-    png_file(path, rgb.shape[1], rgb.shape[0], 8, 2, filtered_rgb(rgb), compression=0)
+    png_file(path, rgb.shape[1], rgb.shape[0], 8, 2, filtered_rows(rgb, 3), compression=0)
     expect(exe, path, "PNG", rgb)
     path = root / "adam7.png"
     png_file(path, rgba.shape[1], rgba.shape[0], 8, 6, adam7(rgba), interlace=1)
@@ -129,6 +127,19 @@ def png_cases(exe, root, rgb, alpha):
     path = root / "deep-gray.png"
     Image.fromarray(gray.astype(np.uint16) * 257).save(path)
     expect(exe, path, "PNG", opencv_unchanged(path))
+
+
+def png_filter_boundaries(exe, root):
+    rng = np.random.default_rng(1117)
+    for channels, color in ((1, 0), (2, 4), (3, 2), (4, 6)):
+        for depth, dtype in ((8, np.uint8), (16, ">u2")):
+            bpp = channels * (depth // 8)
+            for width in (1, 21):
+                raster = rng.integers(0, 1 << depth, size=(7, width, channels)).astype(dtype)
+                for first_filter in (2, 3, 4):
+                    path = root / f"rows-{channels}-{depth}-{width}-{first_filter}.png"
+                    png_file(path, width, 7, depth, color, filtered_rows(raster, bpp, first_filter))
+                    expect(exe, path, "PNG", raster)
 
 
 def other_formats(exe, root, rgb, alpha):
@@ -212,8 +223,10 @@ def rejection_cases(exe, root):
     fields = struct.unpack_from(order + "H", indexed, first)[0]
     struct.pack_into(order + "I", indexed, first + 2 + fields * 12, first)
     cyclic.write_bytes(indexed)
+    invalid_filter = root / "invalid-filter.png"
+    png_file(invalid_filter, 1, 1, 8, 0, b"\x05\x00")
     fixtures += (("open", invalid, 0, 1000, "signature"), ("open", corrupt, 0, 1000, "PNG"),
-                 ("open", cyclic, 1, 1000, "cyclic TIFF"))
+                 ("open", cyclic, 1, 1000, "cyclic TIFF"), ("open", invalid_filter, 0, 1000, "PNG"))
     for mode, path, index, budget, message in fixtures:
         run = execute(exe, mode, path, index, budget, check=False)
         assert run.returncode != 0 and message in run.stderr and not run.stdout, (path, run)
@@ -240,6 +253,7 @@ def verify(exe, memory_exe=None):
         rgb = ((grid * 113 + 31) % 256).astype(np.uint8)
         alpha = ((grid[:, :, 0] * 13 + 17) % 256).astype(np.uint8)
         png_cases(exe, root, rgb, alpha)
+        png_filter_boundaries(exe, root)
         other_formats(exe, root, rgb, alpha)
         android_cases(exe, root)
         rejection_cases(exe, root)

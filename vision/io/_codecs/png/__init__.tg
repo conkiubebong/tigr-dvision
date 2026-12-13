@@ -45,24 +45,6 @@ def chunk_type_code(data: list[int], pos: int) -> int:
     return read_u32be(data, pos)
 
 
-def iabs(v: int) -> int:
-    """Return the absolute value of a predictor difference."""
-    return -v if v < 0 else v
-
-
-def paeth_predictor(a: int, b: int, c: int) -> int:
-    """Choose the PNG Paeth predictor, with the PNG tie-breaking order."""
-    p: int = a + b - c
-    pa: int = iabs(p - a)
-    pb: int = iabs(p - b)
-    pc: int = iabs(p - c)
-    if pa <= pb and pa <= pc:
-        return a
-    if pb <= pc:
-        return b
-    return c
-
-
 def channels_for_colortype(ct: int) -> int:
     """Return the channel count for a supported PNG format on the wire."""
     if ct == 0 or ct == 3:
@@ -187,40 +169,92 @@ class PngImage:
         return 65535 if stride == 2 else 255
 
 
+def _unfilter_sub(pixels: bytearray, filtered: bytearray, at: int, pos: int,
+                  stride: int, bpp: int) -> None:
+    for lane in range(bpp):
+        left: int = 0
+        x: int = lane
+        while x < stride:
+            left = (left + int(filtered[pos + x])) & 255
+            pixels[at + x] = u8(left)
+            x += bpp
+
+
+def _unfilter_average(pixels: bytearray, filtered: bytearray, at: int, pos: int,
+                      stride: int, bpp: int) -> None:
+    above: int = at - stride
+    for lane in range(bpp):
+        left: int = 0
+        x: int = lane
+        if at == 0:
+            while x < stride:
+                left = ((left >> 1) + int(filtered[pos + x])) & 255
+                pixels[x] = u8(left)
+                x += bpp
+        else:
+            while x < stride:
+                up: int = int(pixels[above + x])
+                left = (((left + up) >> 1) + int(filtered[pos + x])) & 255
+                pixels[at + x] = u8(left)
+                x += bpp
+
+
+def _unfilter_paeth(pixels: bytearray, filtered: bytearray, at: int, pos: int,
+                    stride: int, bpp: int) -> None:
+    above: int = at - stride
+    for lane in range(bpp):
+        left: int = 0
+        corner: int = 0
+        x: int = lane
+        while x < stride:
+            up: int = int(pixels[above + x])
+            # The two boundaries where Paeth changes predictor are the
+            # trisection points between left and up. Compare after scaling
+            # by three to keep integer ties exact.
+            predictor: int = left
+            if left == corner:
+                predictor = up
+            elif up != corner:
+                low: int = left
+                high: int = up
+                if left > up:
+                    low = up
+                    high = left
+                position: int = 3 * corner - left - up
+                predictor = corner
+                if position <= low:
+                    predictor = high
+                elif position >= high:
+                    predictor = low
+            left = (int(filtered[pos + x]) + predictor) & 255
+            pixels[at + x] = u8(left)
+            corner = up
+            x += bpp
+
+
 def _unfilter_at(img: PngImage, filtered: bytearray, pos: int, stride: int, height: int, bpp: int) -> None:
     pixels: bytearray = img.pixels
     pixels.resize(stride * height)
+    at: int = 0
     for row in range(height):
         ftype: int = int(filtered[pos])
-        if ftype > 4:
-            img.error = 1
-            return
         pos += 1
-        at: int = row * stride
         if ftype == 0 or (ftype == 2 and row == 0):
             pixels.copy_from(filtered, pos, at, stride)
-        elif ftype == 1:
-            for x in range(min(bpp, stride)):
-                pixels[at + x] = filtered[pos + x]
-            for x in range(bpp, stride):
-                pixels[at + x] = u8((int(filtered[pos + x]) + int(pixels[at + x - bpp])) & 255)
+        elif ftype == 1 or (ftype == 4 and row == 0):
+            _unfilter_sub(pixels, filtered, at, pos, stride, bpp)
         elif ftype == 2:
             above: int = at - stride
             for x in range(stride):
                 pixels[at + x] = u8((int(filtered[pos + x]) + int(pixels[above + x])) & 255)
+        elif ftype == 3:
+            _unfilter_average(pixels, filtered, at, pos, stride, bpp)
+        elif ftype == 4:
+            _unfilter_paeth(pixels, filtered, at, pos, stride, bpp)
         else:
-            for x in range(stride):
-                a: int = 0
-                b: int = 0
-                c: int = 0
-                if x >= bpp:
-                    a = int(pixels[at + x - bpp])
-                if row > 0:
-                    b = int(pixels[at + x - stride])
-                    if x >= bpp:
-                        c = int(pixels[at + x - stride - bpp])
-                predictor: int = (a + b) // 2 if ftype == 3 else paeth_predictor(a, b, c)
-                pixels[at + x] = u8((int(filtered[pos + x]) + predictor) & 255)
+            img.error = 1
+            return
+        at += stride
         pos += stride
 
 
