@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+from .array import DifferenceBounds, difference_bounds_u8, difference_bounds_u8_packed
 from .array import MatrixF64, dot_f64, histogram_rank_u8, histogram_u8, matmul_f64, matrix_f64, transpose_f64
 from .image import CorrelationMatch, TemplateMatch, find_template, match_template_gray8
 from .image import MaskComponent, MaskComponents, component_stats_gray8, component_stats_gray8_packed

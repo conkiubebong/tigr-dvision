@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from ._difference import DifferenceBounds, _check_difference
+
+
+_LOW_BITS: int = 0x7f7f7f7f7f7f7f7f
+_HIGH_BITS: int = -9187201950435737472
+_ONES: int = 0x0101010101010101
+
+
+def _difference_mask(a: int, b: int, low_limit: i64, combine: int) -> int:
+    # Compare the low seven bits without borrowing between byte lanes, then
+    # use the original high bits when they differ.
+    high_diff: int = (a ^ b) & _HIGH_BITS
+    low_ge: int = int(i64((a & _LOW_BITS) | _HIGH_BITS).wrapping_sub(i64(b & _LOW_BITS)))
+    ge: int = (low_ge & (_HIGH_BITS ^ high_diff)) | (a & high_diff)
+    select: int = int(i64(ge).wrapping_sub(i64((ge >> 7) & _ONES))) | ge
+    swap: int = (a ^ b) & select
+    # Subtract the smaller byte in each lane from the larger one.
+    delta: int = int(i64(b ^ swap).wrapping_sub(i64(a ^ swap)))
+    low_pass: int = int(i64((delta & _LOW_BITS) | _HIGH_BITS).wrapping_sub(low_limit))
+    # For limits below 128, either high bit suffices. Otherwise both do.
+    return (((low_pass ^ combine) | (delta ^ combine)) ^ combine) & _HIGH_BITS
+
+
+def _equal_prefix(left: int, right: int, end: int) -> int:
+    """Skip complete blocks of 64 equal samples in a row."""
+    a: i64 = i64(left)
+    b: i64 = i64(right)
+    for x in range(0, end, 64):
+        mismatch: int = (
+            (mem.read_u64(int(a)) ^ mem.read_u64(int(b)))
+            | (mem.read_u64(int(a.wrapping_add(i64(8)))) ^ mem.read_u64(int(b.wrapping_add(i64(8)))))
+            | (mem.read_u64(int(a.wrapping_add(i64(16)))) ^ mem.read_u64(int(b.wrapping_add(i64(16)))))
+            | (mem.read_u64(int(a.wrapping_add(i64(24)))) ^ mem.read_u64(int(b.wrapping_add(i64(24)))))
+            | (mem.read_u64(int(a.wrapping_add(i64(32)))) ^ mem.read_u64(int(b.wrapping_add(i64(32)))))
+            | (mem.read_u64(int(a.wrapping_add(i64(40)))) ^ mem.read_u64(int(b.wrapping_add(i64(40)))))
+            | (mem.read_u64(int(a.wrapping_add(i64(48)))) ^ mem.read_u64(int(b.wrapping_add(i64(48)))))
+            | (mem.read_u64(int(a.wrapping_add(i64(56)))) ^ mem.read_u64(int(b.wrapping_add(i64(56)))))
+        )
+        if mismatch != 0:
+            return x
+        a = a.wrapping_add(i64(64))
+        b = b.wrapping_add(i64(64))
+    return end
+
+
+def _scan_difference(left: int, right: int, width: int, height: int,
+                     left_stride: int, right_stride: int, tolerance: int, result: DifferenceBounds) -> None:
+    end: int = width & -8
+    low_limit: i64 = i64(((tolerance + 1) & 127) * _ONES)
+    combine: int = 0
+    if tolerance >= 127:
+        combine = _HIGH_BITS
+    min_x: int = width
+    max_x: int = -1
+    count: int = 0
+    for y in range(height):
+        a: int = left + y * left_stride
+        b: int = right + y * right_stride
+        first: int = width
+        last_base: int = 0
+        last_mask: int = 0
+        start: int = _equal_prefix(a, b, width & -64)
+        for x in range(start, end, 8):
+            # The validated row shape bounds all these native address offsets.
+            ap: i64 = i64(a).wrapping_add(i64(x))
+            bp: i64 = i64(b).wrapping_add(i64(x))
+            word_a: int = mem.read_u64(int(ap))
+            word_b: int = mem.read_u64(int(bp))
+            different: int = word_a ^ word_b
+            if different != 0:
+                mask: int = 0
+                if tolerance != 0:
+                    mask = _difference_mask(word_a, word_b, low_limit, combine)
+                else:
+                    low: int = int(i64(different & _LOW_BITS).wrapping_add(i64(_LOW_BITS)))
+                    mask = (low | different) & _HIGH_BITS
+                if mask != 0:
+                    if last_mask == 0:
+                        first = x + (int(i64(mask).trailing_zeros()) >> 3)
+                    last_base = x
+                    last_mask = mask
+                    bits: i64 = i64((mask >> 7) & _ONES)
+                    # Each lane is zero or one. The top byte sums all eight.
+                    count += int(bits.wrapping_mul(i64(_ONES))) >> 56
+        for tail in range(end, width):
+            delta: int = mem.read_u8(a + tail) - mem.read_u8(b + tail)
+            if delta > tolerance or delta < -tolerance:
+                first = min(first, tail)
+                last_base = tail
+                last_mask = 128
+                count += 1
+        if last_mask != 0:
+            if result.height == 0:
+                result.y = y
+            result.height = y - result.y + 1
+            min_x = min(min_x, first)
+            max_x = max(max_x, last_base + ((63 - int(i64(last_mask).leading_zeros())) >> 3))
+    result.count = count
+    if count != 0:
+        result.x = min_x
+        result.width = max_x - min_x + 1
+
+
+def difference_bounds_u8_packed(left: int, left_length: int, right: int, right_length: int,
+                                width: int, height: int, left_stride: int, right_stride: int,
+                                tolerance: int = 0) -> DifferenceBounds:
+    """Scan two borrowed native byte buffers with the same rules as difference_bounds_u8.
+
+    Each address must remain readable for its stated length for the whole
+    call. Row padding need not be aligned. On native little-endian targets,
+    complete groups of eight samples can be compared together.
+    """
+    _check_difference(left_length, width, height, left_stride, tolerance)
+    _check_difference(right_length, width, height, right_stride, tolerance)
+    if left == 0 or right == 0:
+        raise ValueError("difference buffer address is null")
+    result: DifferenceBounds = DifferenceBounds()
+    if tolerance != 255:
+        _scan_difference(left, right, width, height, left_stride, right_stride, tolerance, result)
+    return result

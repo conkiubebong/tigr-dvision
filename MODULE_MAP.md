@@ -5,6 +5,8 @@
 | vision/ | Public entry point and explicit re-exports |
 | vision/array/_matrix.tg | Packed float64 matrices, dot products, transpose and matrix multiplication |
 | vision/array/_histogram.tg | Exact strided byte histograms and rank queries |
+| vision/array/_difference.tg | Checked byte-array differences and their enclosing rectangle |
+| vision/array/_difference_packed.tg | Same reduction for borrowed native buffers with byte-lane comparisons |
 | vision/image/_contrast.tg | Gray8 contrast stretching with nearest-rank bounds |
 | vision/image/_components.tg | Inclusive thresholding, run labeling and the compact component table |
 | vision/image/_components_packed.tg | Eight-sample thresholding from borrowed packed Gray8 memory |

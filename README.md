@@ -27,6 +27,38 @@ print(product.at(0, 0))
 
 The core accepts pixel buffers. DMIV adds screenshot decoding, named templates, region selection and raster annotations.
 
+## Frame differences
+
+```python
+from vision import DifferenceBounds, difference_bounds_u8
+
+previous: bytearray = bytearray(12)
+current: bytearray = bytearray(12)
+current[5] = u8(27)
+changed: DifferenceBounds = difference_bounds_u8(previous, current, 4, 3, 4, 4, tolerance=8)
+print(changed.count, changed.x, changed.y, changed.width, changed.height)
+```
+
+`difference_bounds_u8(left, right, width, height, left_stride, right_stride, tolerance=0)`
+finds where the absolute difference of two byte arrays exceeds the tolerance.
+For Gray8 screenshots the result is the number of changed pixels and the
+smallest rectangle that encloses them. Coordinates are zero-based. All five
+fields are zero if no pixel changes. The example prints `1 1 1 1 1`.
+
+Both buffers must contain every padded row of a nonempty shape. Each side can
+have its own stride and padding is ignored. Tolerance accepts 0–255. Zero
+detects any change and larger values ignore small intensity shifts.
+
+`difference_bounds_u8_packed(left_address, left_length, right_address, right_length,
+width, height, left_stride, right_stride, tolerance=0)` accepts borrowed native
+buffers with one byte per sample and the same shape rules, including unaligned
+rows. The caller keeps each address readable for its stated length for the
+duration of the call. The packed path requires native `mem.read_u64` support.
+It skips matching blocks of 64 samples and tests eight samples at a time
+on little-endian targets. Both APIs use
+constant scratch space and return an independently owned result. They are also
+available from `vision.array`.
+
 ## Gray8 contrast
 
 `robust_contrast_gray8(data, width, height, stride, low_quantile=100, high_quantile=9900)`
@@ -89,18 +121,24 @@ daomai build tests/template_driver.tg --release --strict --path . -o out/templat
 daomai build tests/correlation_driver.tg --release --strict --path . -o out/correlation-test
 daomai build tests/gray8_stats_driver.tg --release --strict --path . -o out/gray8-stats-test
 daomai build tests/components_driver.tg --release --strict --path . -o out/components-test
+daomai build tests/difference_driver.tg --release --strict --path . -o out/difference-test
 python3 tests/check_matrix.py out/matrix-test
 python3 tests/check_template.py out/template-test
 python3 tests/check_correlation.py out/correlation-test
 python3 tests/check_gray8_stats.py out/gray8-stats-test
 python3 tests/check_components.py out/components-test
+python3 tests/check_difference.py out/difference-test
 ```
 
-Build and run `tests/components_portable.tg` to verify the checked component
-API on targets without native packed-memory reads.
+Build and run `tests/components_portable.tg` and `tests/difference_portable.tg`
+to verify the checked APIs on targets without native packed-memory reads.
 
 Algorithm and reference implementations include Rust [matrixmultiply](https://github.com/bluss/matrixmultiply), Rust [ndarray](https://github.com/rust-ndarray/ndarray), [imageproc histogram and percentile](https://docs.rs/imageproc/0.27.0/imageproc/stats/index.html) and [OpenCV template matching](https://docs.opencv.org/4.x/df/dfb/group__imgproc__object.html). The Tigr source is independently implemented.
 
 The component scan follows the run-equivalence approach from [He, Chao and Suzuki](https://pubmed.ncbi.nlm.nih.gov/18390379/). The comparison uses [Rust imageproc region labeling](https://github.com/image-rs/imageproc/blob/main/src/region_labelling.rs) and [OpenCV component statistics](https://docs.opencv.org/4.x/d3/dc0/group__imgproc__shape.html).
+
+The difference reduction uses the paired traversal pattern from Rust
+[`ndarray::Zip`](https://docs.rs/ndarray/0.17.2/ndarray/struct.Zip.html).
+Its checks compare the same result as [OpenCV absolute difference and thresholding](https://docs.opencv.org/4.x/d2/de8/group__core__array.html).
 
 Use the library under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
