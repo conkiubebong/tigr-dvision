@@ -227,6 +227,46 @@ assert distances[0] == 2 and distances[4] == 0
 [OpenCV distance transform](https://legacy-docs.opencv.org/4.x/d7/d1b/group__imgproc__misc.html)
 · [Euclidean distance transform](https://zesty.cs.uchicago.edu/articles/v008a019/)
 
+## Resizing interleaved 8-bit images
+
+```python
+from vision import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan
+
+input_pixels: bytearray = [20, 40, 60, 80]
+plan: ResizeU8Plan = resize_u8_plan(2, 2, 1, 1)
+workspace: ResizeU8Workspace = ResizeU8Workspace()
+resized: bytearray = plan.execute(input_pixels, 2, workspace)
+print(int(resized[0]))
+```
+
+The example produces 50. The plan accepts one to four interleaved channels,
+positive dimensions up to 65,536 per axis and at most 16,777,216 pixels per
+image. Strides count bytes and are at least the active row width. The last
+row may omit padding. All channels are filtered independently, including
+alpha. The modes are:
+
+- `linear-exact` uses half-pixel bilinear coordinates, replicated edges
+  and fixed-point coefficients for 8-bit OpenCV-compatible output.
+- `nearest` uses the legacy OpenCV top-left coordinate convention.
+- `nearest-exact` uses the accumulated half-pixel convention in OpenCV
+  5.1 and Pillow's full-image nearest resize.
+- `nearest-q16` uses the OpenCV 4.12 fixed-point convention with widened
+  arithmetic for long axes.
+- `nearest-center` selects the containing pixel at each exact rational
+  source centre, with ties going to the higher index.
+
+`execute` returns packed bytes. `execute_into(source, stride, out, out_stride,
+workspace)` writes only the active destination bytes and accepts an output
+that aliases the source. It uses a reusable staging buffer. Reuse the plan
+and a workspace for successive frames. Use separate workspaces for
+overlapping calls.
+
+On x64, `from vision.simd import resize_half_gray8_packed_into` enables
+allocation-free exact half-size resize for borrowed Gray8 memory. Both
+source dimensions must be positive and even. The caller supplies valid
+disjoint allocations, their byte capacities and independent row strides.
+The function writes rounded 2×2 means and preserves destination padding.
+
 ## Verification
 
 Use the pinned DaoMai compiler source used by DMIV or a compatible newer build. Install NumPy, OpenCV and Pillow to run the independent Python tests.

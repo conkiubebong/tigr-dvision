@@ -66,14 +66,16 @@ jobs:
           try {
             foreach ($target in @('windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64', 'android-arm64', 'android-armv7')) {
               $destination = New-Item -ItemType Directory -Path (Join-Path $bundle $target)
-              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'correlation_driver', 'components_portable', 'difference_portable')
+              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'resize_driver', 'correlation_driver', 'components_portable', 'difference_portable')
               if ($target -notlike 'android-*') {
                 $drivers += @('gray8_stats_driver', 'template_driver', 'matrix_driver')
               }
-              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver') }
+              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver', 'resize_packed_driver') }
               foreach ($driver in $drivers) {
                 $name = if ($target -eq 'windows-x64') { "$driver.exe" } else { $driver }
-                & $compiler build "$driver.tg" --path $stdlib --release --strict --target $target -o (Join-Path $destination.FullName $name)
+                $flags = @()
+                if ($target -eq 'windows-x64' -and $driver -eq 'resize_driver') { $flags += '--mem-stats' }
+                & $compiler build "$driver.tg" --path $stdlib --release --strict --target $target @flags -o (Join-Path $destination.FullName $name)
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
             }
@@ -143,6 +145,9 @@ jobs:
           for check in image_io morphology distance gray8_stats correlation template matrix; do
             python -B "tests/check_$check.py" "$dir/${check}_driver$DVISION_SUFFIX"
           done
+          options=()
+          if [[ "$DVISION_TARGET" == windows-x64 ]]; then options+=(--memory); fi
+          python -B tests/check_resize.py "$dir/resize_driver$DVISION_SUFFIX" "${options[@]}"
           "$dir/components_portable$DVISION_SUFFIX"
           "$dir/difference_portable$DVISION_SUFFIX"
           if [[ "$DVISION_TARGET" == *-x64 ]]; then
@@ -150,6 +155,7 @@ jobs:
               python -B "tests/check_$check.py" "$dir/${check}_driver$DVISION_SUFFIX"
             done
             python -B tests/check_difference.py "$dir/difference_simd_driver$DVISION_SUFFIX"
+            "$dir/resize_packed_driver$DVISION_SUFFIX"
           fi
 
   release:

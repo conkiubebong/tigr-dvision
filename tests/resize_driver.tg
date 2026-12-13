@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import sys
+from vision import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan
+
+
+def _pixels(width: int, height: int, stride: int, channels: int, seed: int) -> bytearray:
+    data: bytearray = []
+    data.resize((height - 1) * stride + width * channels)
+    for i in range(len(data)):
+        data[i] = u8(0xfb)
+    for y in range(height):
+        for k in range(width * channels):
+            data[y * stride + k] = u8((y * 173 + k * 93 + (k * (y + 1)) % 251 + seed * 37) & 255)
+    return data
+
+
+def _allocate(length: int) -> bytearray:
+    data: bytearray = []
+    data.resize(length)
+    for i in range(length):
+        data[i] = u8(0xed)
+    return data
+
+
+def _check_values(actual: bytearray, expected: bytearray, row: int, stride: int, height: int) -> None:
+    for y in range(height):
+        for x in range(row):
+            assert actual[y * stride + x] == expected[y * row + x]
+
+
+def _verify_steps(depth: int) -> None:
+    plan: ResizeU8Plan = resize_u8_plan(21, 13, 37, 31, 3)
+    work: ResizeU8Workspace = ResizeU8Workspace()
+    data: bytearray = _pixels(21, 13, 67, 3, 7)
+    out: bytearray = _allocate(115 * 31)
+    expected: bytearray = plan.execute(data, 67, work)
+    plan.execute_into(data, 67, out, 115, work)
+    for _ in range(depth):
+        plan.execute_into(data, 67, out, 115, work)
+        assert out[0] == expected[0]
+        assert out[29 * 115 + 110] == expected[29 * 111 + 110]
+    _check_values(out, expected, 111, 115, 31)
+    for y in range(31):
+        for pad in range(111, 115):
+            assert out[y * 115 + pad] == u8(0xed)
+
+    half: ResizeU8Plan = resize_u8_plan(8, 6, 4, 3, 4)
+    alias: bytearray = _pixels(8, 6, 35, 4, 25)
+    reference: bytearray = half.execute(alias, 35, work)
+    half.execute_into(alias, 35, alias, 18, work)
+    _check_values(alias, reference, 16, 18, 3)
+
+
+def _one_resize(source: bytearray, work: ResizeU8Workspace) -> int:
+    plan: ResizeU8Plan = resize_u8_plan(21, 13, 37, 31, 3)
+    result: bytearray = plan.execute(source, 67, work)
+    return int(result[0]) + int(result[111 * 31 - 1])
+
+
+def _owned(rounds: int) -> None:
+    source: bytearray = _pixels(21, 13, 67, 3, 7)
+    work: ResizeU8Workspace = ResizeU8Workspace()
+    expected: int = _one_resize(source, work)
+    for _ in range(rounds):
+        assert _one_resize(source, work) == expected
+    print("PASS fresh plans and owned output release their buffers")
+
+
+def _reject_plan(width: int, height: int, method: str) -> bool:
+    rejected: bool = False
+    try:
+        plan: ResizeU8Plan = resize_u8_plan(4, 4, width, height, 1, method)
+    except ValueError:
+        rejected = True
+    return rejected
+
+
+def _validate_errors(rounds: int) -> None:
+    src: bytearray = _pixels(4, 4, 4, 1, 0)
+    dst: bytearray = _allocate(32)
+    work: ResizeU8Workspace = ResizeU8Workspace()
+    plan: ResizeU8Plan = resize_u8_plan(4, 4, 3, 3)
+    for _ in range(rounds):
+        good: int = 0
+        try:
+            plan.execute_into(src, 3, dst, 3, work)
+        except ValueError:
+            good += 1
+        try:
+            plan.execute_into(src, 5, dst, 3, work)
+        except ValueError:
+            good += 1
+        try:
+            plan.execute_into(src, 4, dst, 2, work)
+        except ValueError:
+            good += 1
+        try:
+            plan.execute_into(src, 4, dst, 16, work)
+        except ValueError:
+            good += 1
+        assert good == 4 and dst[0] == u8(0xed) and dst[31] == u8(0xed)
+        assert _reject_plan(4097, 4096, "nearest")
+        assert _reject_plan(3, 3, "bad")
+
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 2] == "verify":
+        rounds: int = int(args[len(args) - 1])
+        _verify_steps(rounds)
+        print("PASS padded layout, aliasing and reuse")
+        return
+    if args[len(args) - 2] == "reject":
+        _validate_errors(int(args[len(args) - 1]))
+        print("PASS invalid buffers and dimensions")
+        return
+    if args[len(args) - 2] == "owned":
+        _owned(int(args[len(args) - 1]))
+        return
+    first: int = len(args) - 9
+    cols: int = int(args[first])
+    rows: int = int(args[first + 1])
+    width: int = int(args[first + 2])
+    height: int = int(args[first + 3])
+    channels: int = int(args[first + 4])
+    stride: int = cols * channels + int(args[first + 5])
+    out_stride: int = width * channels + int(args[first + 6])
+    method: str = args[first + 7]
+    seed: int = int(args[first + 8])
+    data: bytearray = _pixels(cols, rows, stride, channels, seed)
+    out: bytearray = _allocate(out_stride * height + 3)
+    plan: ResizeU8Plan = resize_u8_plan(cols, rows, width, height, channels, method)
+    work: ResizeU8Workspace = ResizeU8Workspace()
+    plan.execute_into(data, stride, out, out_stride, work)
+    for value in out:
+        print(int(value))
+
+
+_run(sys.argv)

@@ -1,0 +1,280 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+_MAX_RESIZE_AXIS: int = 65536
+_MAX_RESIZE_PIXELS: int = 16777216
+_NEAREST: int = 0
+_NEAREST_EXACT: int = 1
+_NEAREST_CENTER: int = 2
+_LINEAR_EXACT: int = 3
+_NEAREST_Q16: int = 4
+
+
+def _resize_mode(method: str) -> int:
+    if method == "nearest":
+        return _NEAREST
+    if method == "nearest-exact":
+        return _NEAREST_EXACT
+    if method == "nearest-q16":
+        return _NEAREST_Q16
+    if method == "nearest-center":
+        return _NEAREST_CENTER
+    if method == "linear-exact":
+        return _LINEAR_EXACT
+    raise ValueError("unsupported resize interpolation")
+
+
+def _check_extent(width: int, height: int) -> None:
+    if min(width, height) < 1 or max(width, height) > _MAX_RESIZE_AXIS:
+        raise ValueError("resize dimensions are outside the supported range")
+    if width > _MAX_RESIZE_PIXELS // height:
+        raise ValueError("resize image exceeds the pixel budget")
+
+
+def _check_span(length: int, stride: int, row_bytes: int, rows: int) -> None:
+    if stride < row_bytes or length < row_bytes or rows - 1 > (length - row_bytes) // stride:
+        raise ValueError("resize buffer has an invalid stride or is too short")
+
+
+def _nearest_axis(source: int, target: int, unit: int, mode: int, out: list[int]) -> None:
+    if mode == _NEAREST:
+        reciprocal: float = 1.0 / (float(target) / float(source))
+        for i in range(target):
+            out[i] = min(source - 1, int(float(i) * reciprocal)) * unit
+    elif mode == _NEAREST_EXACT:
+        step_f: float = float(source) / float(target)
+        position: float = step_f * 0.5
+        for i in range(target):
+            out[i] = min(source - 1, int(position)) * unit
+            position += step_f
+    elif mode == _NEAREST_Q16:
+        step: int = ((source << 16) + target // 2) // target
+        offset: int = step // 2 - (source & 1)
+        for i in range(target):
+            out[i] = max(0, min(source - 1, (i * step + offset) >> 16)) * unit
+    else:
+        divisor: int = 2 * target
+        for i in range(target):
+            out[i] = ((2 * i + 1) * source // divisor) * unit
+
+
+def _linear_axis(source: int, target: int, out: list[int]) -> None:
+    scale: float = 1.0 / (float(target) / float(source))
+    for i in range(target):
+        projected: float = (float(i) + 0.5) * scale - 0.5
+        if projected <= 0.0:
+            out[i] = 0
+        elif projected >= float(source - 1):
+            out[i] = (source - 1) << 8
+        else:
+            start: int = int(projected)
+            weight: float = (projected - float(start)) * 256.0
+            low: int = int(weight)
+            remainder: float = weight - float(low)
+            if remainder > 0.5 or (remainder == 0.5 and (low & 1) != 0):
+                low += 1
+            # A rounded weight of 256 becomes the next integral coordinate.
+            out[i] = (start << 8) + low
+
+
+def _copy_plane(source: bytearray, stride: int, out: bytearray, out_stride: int,
+                row_bytes: int, rows: int) -> None:
+    if stride == row_bytes and out_stride == row_bytes:
+        out.copy_from(source, 0, 0, rows * row_bytes)
+    else:
+        for row in range(rows):
+            out.copy_from(source, row * stride, row * out_stride, row_bytes)
+
+
+def _nearest(source: bytearray, stride: int, out: bytearray, out_stride: int,
+             columns: list[int], rows: list[int], channels: int, same_width: bool) -> None:
+    count: int = len(columns)
+    if same_width:
+        for y in range(len(rows)):
+            out.copy_from(source, rows[y] * stride, y * out_stride, count * channels)
+    elif channels == 1:
+        for y2 in range(len(rows)):
+            src: int = rows[y2] * stride
+            dst: int = y2 * out_stride
+            for x in range(count):
+                out[dst + x] = source[src + columns[x]]
+    else:
+        for y3 in range(len(rows)):
+            start: int = rows[y3] * stride
+            dest: int = y3 * out_stride
+            for x2 in range(count):
+                at: int = start + columns[x2]
+                for lane in range(channels):
+                    out[dest + lane] = source[at + lane]
+                dest += channels
+
+
+def _half_linear(source: bytearray, stride: int, out: bytearray, out_stride: int,
+                 width: int, height: int, channels: int) -> None:
+    for y in range(height):
+        top: int = 2 * y * stride
+        bottom: int = top + stride
+        dest: int = y * out_stride
+        for x in range(width):
+            for lane in range(channels):
+                a: int = int(source[top + lane]) + int(source[top + channels + lane])
+                b: int = int(source[bottom + lane]) + int(source[bottom + channels + lane])
+                out[dest + lane] = u8((a + b + 2) >> 2)
+            top += 2 * channels
+            bottom += 2 * channels
+            dest += channels
+
+
+def _horizontal(source: bytearray, source_at: int, columns: list[int], channels: int,
+                rows: list[int], write_at: int) -> None:
+    cursor: int = write_at
+    for x in range(len(columns)):
+        entry: int = columns[x]
+        at: int = source_at + (entry >> 8) * channels
+        q: int = entry & 255
+        if q == 0:
+            for lane in range(channels):
+                rows[cursor + lane] = int(source[at + lane]) << 8
+        else:
+            for lane2 in range(channels):
+                left: int = int(source[at + lane2])
+                right: int = int(source[at + channels + lane2])
+                rows[cursor + lane2] = (left << 8) + (right - left) * q
+        cursor += channels
+
+
+def _linear(source: bytearray, stride: int, out: bytearray, out_stride: int,
+            columns: list[int], rows: list[int], channels: int, scratch: list[int]) -> None:
+    row_bytes: int = len(columns) * channels
+    scratch.resize(2 * row_bytes)
+    cached0: int = -1
+    cached1: int = -1
+    for y in range(len(rows)):
+        entry: int = rows[y]
+        first: int = entry >> 8
+        q: int = entry & 255
+        slot: int = 0
+        if first == cached1:
+            slot = row_bytes
+        elif first != cached0:
+            _horizontal(source, first * stride, columns, channels, scratch, 0)
+            cached0 = first
+        at: int = y * out_stride
+        if q == 0:
+            for lane in range(row_bytes):
+                out[at + lane] = u8((scratch[slot + lane] + 128) >> 8)
+        else:
+            other: int = row_bytes - slot
+            second: int = first + 1
+            if slot == 0:
+                if cached1 != second:
+                    _horizontal(source, second * stride, columns, channels, scratch, other)
+                    cached1 = second
+            elif cached0 != second:
+                _horizontal(source, second * stride, columns, channels, scratch, other)
+                cached0 = second
+            for lane2 in range(row_bytes):
+                top: int = scratch[slot + lane2]
+                bottom: int = scratch[other + lane2]
+                out[at + lane2] = u8(((top << 8) + (bottom - top) * q + 32768) >> 16)
+
+
+class ResizeU8Workspace:
+    """Preserves two filtered rows and storage for alias-safe output."""
+
+    _rows: list[int]
+    _output: bytearray
+
+    def __init__(self) -> None:
+        self._rows = []
+        self._output = []
+
+
+class ResizeU8Plan:
+    """Reusable fixed-geometry resize for interleaved one- to four-channel images."""
+
+    _source_width: int
+    _source_height: int
+    _width: int
+    _height: int
+    _channels: int
+    _mode: int
+    _columns: list[int]
+    _rows: list[int]
+
+    def __init__(self) -> None:
+        self._mode = _LINEAR_EXACT
+        self._source_width = 1
+        self._source_height = 1
+        self._width = 1
+        self._height = 1
+        self._channels = 1
+        self._columns = []
+        self._rows = []
+
+    def _prepare(self, source_width: int, source_height: int, width: int,
+                 height: int, channels: int, mode: int) -> None:
+        self._mode = mode
+        self._source_width = source_width
+        self._source_height = source_height
+        self._width = width
+        self._height = height
+        self._channels = channels
+        if (source_width == width and source_height == height) or self._is_half_linear():
+            return
+        self._columns.resize(width)
+        self._rows.resize(height)
+        if self._mode == _LINEAR_EXACT:
+            _linear_axis(source_width, width, self._columns)
+            _linear_axis(source_height, height, self._rows)
+        else:
+            _nearest_axis(source_width, width, channels, self._mode, self._columns)
+            _nearest_axis(source_height, height, 1, self._mode, self._rows)
+
+    def _is_half_linear(self) -> bool:
+        return (self._mode == _LINEAR_EXACT and self._source_width == 2 * self._width
+                and self._source_height == 2 * self._height)
+
+    def _apply(self, source: bytearray, stride: int, out: bytearray, out_stride: int,
+               scratch: list[int]) -> None:
+        if self._source_width == self._width and self._source_height == self._height:
+            _copy_plane(source, stride, out, out_stride, self._width * self._channels, self._height)
+        elif self._is_half_linear():
+            _half_linear(source, stride, out, out_stride, self._width, self._height, self._channels)
+        elif self._mode == _LINEAR_EXACT:
+            _linear(source, stride, out, out_stride, self._columns, self._rows, self._channels, scratch)
+        else:
+            _nearest(source, stride, out, out_stride, self._columns, self._rows,
+                     self._channels, self._source_width == self._width)
+
+    def execute(self, source: bytearray, stride: int, work: ResizeU8Workspace) -> bytearray:
+        """Return newly owned packed output, reusing the workspace's filtered rows."""
+        _check_span(len(source), stride, self._source_width * self._channels, self._source_height)
+        row_bytes: int = self._width * self._channels
+        result: bytearray = []
+        result.resize(row_bytes * self._height)
+        self._apply(source, stride, result, row_bytes, work._rows)
+        return result
+
+    def execute_into(self, source: bytearray, stride: int, out: bytearray, out_stride: int,
+                     work: ResizeU8Workspace) -> None:
+        """Write active bytes only. Source and destination may be the same buffer."""
+        _check_span(len(source), stride, self._source_width * self._channels, self._source_height)
+        row_bytes: int = self._width * self._channels
+        _check_span(len(out), out_stride, row_bytes, self._height)
+        work._output.resize(row_bytes * self._height)
+        self._apply(source, stride, work._output, row_bytes, work._rows)
+        _copy_plane(work._output, row_bytes, out, out_stride, row_bytes, self._height)
+
+
+
+def resize_u8_plan(source_width: int, source_height: int, width: int, height: int,
+                   channels: int = 1, method: str = "linear-exact") -> ResizeU8Plan:
+    """Prepare the axis maps for a dense, interleaved 8-bit image resize."""
+    _check_extent(source_width, source_height)
+    _check_extent(width, height)
+    if channels < 1 or channels > 4:
+        raise ValueError("resize requires one through four channels")
+    mode: int = _resize_mode(method)
+    plan: ResizeU8Plan = ResizeU8Plan()
+    plan._prepare(source_width, source_height, width, height, channels, mode)
+    return plan

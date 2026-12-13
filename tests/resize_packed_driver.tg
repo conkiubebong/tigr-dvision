@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from vision import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan
+from vision.simd import resize_half_gray8_packed_into
+
+
+def _pixels(width: int, height: int, stride: int, channels: int, seed: int) -> bytearray:
+    data: bytearray = []
+    data.resize((height - 1) * stride + width * channels)
+    for i in range(len(data)):
+        data[i] = u8(0xfb)
+    for y in range(height):
+        for k in range(width * channels):
+            data[y * stride + k] = u8((y * 173 + k * 93 + (k * (y + 1)) % 251 + seed * 37) & 255)
+    return data
+
+
+def _packed_case(width: int, height: int, shift: int) -> None:
+    stride: int = width + 3
+    out_stride: int = width // 2 + 5
+    source: bytearray = _pixels(width, height, stride, 1, 31)
+    plan: ResizeU8Plan = resize_u8_plan(width, height, width // 2, height // 2)
+    work: ResizeU8Workspace = ResizeU8Workspace()
+    expected: bytearray = plan.execute(source, stride, work)
+    size: int = 2 + out_stride * (height // 2)
+    a: int = mem.alloc(len(source) + shift)
+    b: int = mem.alloc(size + shift)
+    for index in range(len(source)):
+        mem.write_u8(a + shift + index, int(source[index]))
+    mem.fill(b, 0xea, size + shift)
+    resize_half_gray8_packed_into(a + shift, len(source), width, height, stride,
+                                 b + shift, size, out_stride)
+    for y in range(height // 2):
+        for x in range(width // 2):
+            assert mem.read_u8(b + shift + y * out_stride + x) == int(expected[y * (width // 2) + x])
+        for pad in range(width // 2, out_stride):
+            assert mem.read_u8(b + shift + y * out_stride + pad) == 0xea
+    for outside in range(shift):
+        assert mem.read_u8(b + outside) == 0xea
+    mem.free(a)
+    mem.free(b)
+
+
+def _reject_overlap() -> None:
+    native: int = mem.alloc(64)
+    rejected: bool = False
+    try:
+        resize_half_gray8_packed_into(native, 64, 4, 4, 4, native + 4, 60, 2)
+    except ValueError:
+        rejected = True
+    mem.free(native)
+    assert rejected
+
+
+for width in range(2, 66, 2):
+    _packed_case(width, 6, width % 5)
+_reject_overlap()
+print("PASS packed Gray8 half resize, unaligned spans, vector tails, padding and overlap")

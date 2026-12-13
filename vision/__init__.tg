@@ -4,3 +4,4 @@ from .array import MatrixF64, dot_f64, histogram_rank_u8, histogram_u8, matmul_f
 from .image import CorrelationMatch, TemplateMatch, find_template, match_template_gray8
 from .image import MaskComponent, MaskComponents, component_stats_gray8, component_stats_gray8_packed
 from .image import robust_contrast_gray8, robust_contrast_gray8_into
+from .image import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan

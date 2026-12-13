@@ -17,6 +17,8 @@
 | vision/image/_distance.tg | Public Gray8 distance planes and reusable workspace |
 | vision/image/_distance_grid.tg | Site scanning, single-site distances, and Manhattan and chessboard propagation |
 | vision/image/_distance_squared.tg | Exact squared Euclidean distance via local neighborhoods and row envelopes |
+| vision/image/_resize.tg | Interleaved 8-bit nearest and bilinear resize, plans and alias-safe workspaces |
+| vision/image/_resize_packed.tg | x64 Gray8 exact half resize with four rounded samples per word |
 | vision/image/_match.tg | Exact and bounded absolute-difference search |
 | vision/image/_template_correlation.tg | Gray8 normalized correlation and score bounds |
 | vision/image/_affine_peak.tg | Integer test for perfect normalized correlation in best-only mode |

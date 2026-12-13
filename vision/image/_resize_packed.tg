@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from ._resize import _check_extent, _check_span
+
+
+_LANES: int = 0x00ff00ff00ff00ff
+_ROUND: int = 0x0002000200020002
+_ADDRESS_LIMIT: int = 0x7fffffffffffffff
+
+
+def _half_word(a: int, b: int) -> int:
+    # Each horizontal pair accumulates in its 16-bit lane, below 1024.
+    even: i64 = i64(a & _LANES).wrapping_add(i64(b & _LANES))
+    odd: i64 = i64((a >> 8) & _LANES).wrapping_add(i64((b >> 8) & _LANES))
+    biased: int = int(even.wrapping_add(odd).wrapping_add(i64(_ROUND)))
+    avg: int = (biased >> 2) & _LANES
+    adjacent: int = (avg | (avg >> 8)) & 0x0000ffff0000ffff
+    return (adjacent | (adjacent >> 16)) & 0xffffffff
+
+
+def _half_gray8_row(top: i64, bottom: i64, out: i64, width: int) -> None:
+    bulk: int = width & -4
+    for _ in range(0, bulk, 4):
+        upper: int = mem.read_u64(int(top))
+        lower: int = mem.read_u64(int(bottom))
+        mem.write_u32(int(out), _half_word(upper, lower))
+        top = top.wrapping_add(i64(8))
+        bottom = bottom.wrapping_add(i64(8))
+        out = out.wrapping_add(i64(4))
+    for _2 in range(bulk, width):
+        a: int = mem.read_u8(int(top)) + mem.read_u8(int(top.wrapping_add(i64(1))))
+        b: int = mem.read_u8(int(bottom)) + mem.read_u8(int(bottom.wrapping_add(i64(1))))
+        mem.write_u8(int(out), (a + b + 2) >> 2)
+        top = top.wrapping_add(i64(2))
+        bottom = bottom.wrapping_add(i64(2))
+        out = out.wrapping_add(i64(1))
+
+
+def resize_half_gray8_packed_into(source: int, source_length: int, width: int, height: int,
+                                  stride: int, out: int, out_length: int, out_stride: int) -> None:
+    """Halve a native Gray8 image by a rounded mean of each exact 2×2 cell.
+
+    The caller owns both valid, disjoint native allocations until return.
+    Strides and capacities are in bytes. Destination padding is preserved.
+    """
+    _check_extent(width, height)
+    if (width & 1) != 0 or (height & 1) != 0:
+        raise ValueError("half Gray8 resize requires even source dimensions")
+    _check_span(source_length, stride, width, height)
+    half_width: int = width // 2
+    half_height: int = height // 2
+    _check_span(out_length, out_stride, half_width, half_height)
+    input_bytes: int = (height - 1) * stride + width
+    output_bytes: int = (half_height - 1) * out_stride + half_width
+    if source < 1 or out < 1 or source > _ADDRESS_LIMIT - input_bytes or out > _ADDRESS_LIMIT - output_bytes:
+        raise ValueError("invalid half resize address or span")
+    if source < out + output_bytes and out < source + input_bytes:
+        raise ValueError("packed half resize requires disjoint buffers")
+    low: i64 = i64(source)
+    high: i64 = low.wrapping_add(i64(stride))
+    dest: i64 = i64(out)
+    next_input: i64 = i64(stride).wrapping_add(i64(stride))
+    next_output: i64 = i64(out_stride)
+    for _ in range(half_height):
+        _half_gray8_row(low, high, dest, half_width)
+        low = low.wrapping_add(next_input)
+        high = high.wrapping_add(next_input)
+        dest = dest.wrapping_add(next_output)

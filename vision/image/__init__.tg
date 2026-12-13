@@ -9,3 +9,4 @@ from ._morphology import structuring_element_gray8
 from ._template_correlation import match_template_gray8
 from ._distance import DistanceWorkspace, distance_grid_gray8, distance_grid_gray8_into
 from ._distance import distance_transform_gray8, distance_transform_gray8_into
+from ._resize import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan
