@@ -1,6 +1,6 @@
 {
   "name": "tigr-dvision",
-  "description": "Initial Tigr-DaoMaiVison release with image codecs, Gray8 morphology, component statistics, template matching, correlation and matrix helpers.",
+  "description": "Tigr-DaoMaiVison provides image codecs, Gray8 transforms, morphology, component statistics, template matching, correlation and matrix helpers.",
   "imports": [
     "vision"
   ],
@@ -18,7 +18,13 @@
       "sha256": "f220c3a5c673e3df6df05344b7ac94b8da142631dfd6874bdb8b2241bb09965b",
       "date": "2026-12-13",
       "dependencies": {}
+    },
+    "v0.1.1": {
+      "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.1/tigr-dvision-v0.1.1.zip",
+      "sha256": "59f3f1107a2ed58a6d036186dad4e84f1f453560f1989e00cfa11d19df10f394",
+      "date": "2026-12-13",
+      "dependencies": {}
     }
   },
-  "latest": "v0.1.0"
+  "latest": "v0.1.1"
 }
