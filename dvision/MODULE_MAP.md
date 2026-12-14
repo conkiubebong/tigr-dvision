@@ -1,7 +1,11 @@
 # Tigr-DaoMaiVison module map
 
+Paths are relative to the repository root.
+
 | Path | Responsibility |
 | --- | --- |
+| dvision/__init__.tg | Main import named after the module; re-exports from vision |
+| dvision/docs/ | User documentation |
 | vision/ | Public entry point and explicit re-exports |
 | vision/array/_matrix.tg | Packed float64 matrices, dot products, transpose and matrix multiplication |
 | vision/array/_histogram.tg | Exact strided byte histograms and rank queries |

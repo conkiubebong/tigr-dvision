@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Main import of tigr-dvision: the portable array and image API of `vision`.
+# The optional codecs (vision.io) and the x64 entry points (vision.simd) stay separate imports.
+from vision import DifferenceBounds, difference_bounds_u8, difference_bounds_u8_packed
+from vision import MatrixF64, dot_f64, histogram_rank_u8, histogram_u8, matmul_f64, matrix_f64, transpose_f64
+from vision import CorrelationMatch, TemplateMatch, find_template, match_template_gray8
+from vision import MaskComponent, MaskComponents, component_stats_gray8, component_stats_gray8_packed
+from vision import robust_contrast_gray8, robust_contrast_gray8_into
+from vision import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan
+from vision.image import MorphologyKernel, MorphologyWorkspace, morphology_gray8, morphology_gray8_into
+from vision.image import rectangle_morphology_kernel, structuring_element_gray8
+from vision.image import DistanceWorkspace, distance_grid_gray8, distance_grid_gray8_into
+from vision.image import distance_transform_gray8, distance_transform_gray8_into
