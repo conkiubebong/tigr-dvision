@@ -110,6 +110,16 @@ def _nearest(source: bytearray, stride: int, out: bytearray, out_stride: int,
 
 def _half_linear(source: bytearray, stride: int, out: bytearray, out_stride: int,
                  width: int, height: int, channels: int) -> None:
+    if channels == 1:
+        for y1 in range(height):
+            top1: int = 2 * y1 * stride
+            bottom1: int = top1 + stride
+            dest1: int = y1 * out_stride
+            for x1 in range(width):
+                out[dest1 + x1] = u8((int(source[top1]) + int(source[top1 + 1]) + int(source[bottom1]) + int(source[bottom1 + 1]) + 2) >> 2)
+                top1 += 2
+                bottom1 += 2
+        return
     for y in range(height):
         top: int = 2 * y * stride
         bottom: int = top + stride
