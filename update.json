@@ -4,8 +4,17 @@
   "summary": "Computer vision and arrays: Gray8 contrast, morphology, distance transforms, connected components, template matching, correlation and matrices.",
   "domain": "vision",
   "use_when": "Run Gray8 image analysis such as morphology or template matching; for plain numeric arrays use tigr_darray.",
-  "keywords": ["computer vision", "opencv", "morphology", "connected components", "template matching", "gray8", "histogram", "image processing"],
-  "latest": "v0.2.0",
+  "keywords": [
+    "computer vision",
+    "opencv",
+    "morphology",
+    "connected components",
+    "template matching",
+    "gray8",
+    "histogram",
+    "image processing"
+  ],
+  "latest": "v0.3.0",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
@@ -28,6 +37,12 @@
     "v0.2.0": {
       "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.2.0/tigr_dvision-v0.2.0.zip",
       "sha256": "74e98d6b3ac851afb2d79de2e2dc04dd3b8220e787a54da38fb5c8a7ba3ee9b0",
+      "date": "2026-12-15",
+      "dependencies": {}
+    },
+    "v0.3.0": {
+      "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.0/tigr_dvision-v0.3.0.zip",
+      "sha256": "eb760e9b53a82936487a8cfdf0ce2b09518c466a823c7bb13004fdc84eeaf940",
       "date": "2026-12-15",
       "dependencies": {}
     }
