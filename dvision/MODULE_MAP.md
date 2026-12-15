@@ -14,7 +14,7 @@ Paths are relative to the repository root.
 | vision/simd.tg | Optional x64 difference reduction using DaoMai's SSE2 row primitive |
 | vision/image/_contrast.tg | Gray8 contrast stretching with nearest-rank bounds |
 | vision/image/_threshold.tg | Fixed and automatic Gray8 cutoffs and managed output |
-| vision/image/_threshold_packed.tg | Native plane thresholding with eight byte lanes and checked strides |
+| vision/image/_threshold_packed.tg | Native plane thresholding with checked strides and DaoMai vector operations |
 | vision/image/_components.tg | Inclusive thresholding, run labeling and the compact component table |
 | vision/image/_components_packed.tg | Eight-sample thresholding from borrowed packed Gray8 memory |
 | vision/image/_shape.tg | Strided pixel buffer validation |

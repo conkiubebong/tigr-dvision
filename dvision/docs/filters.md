@@ -70,9 +70,10 @@ On x64, `threshold_gray8_packed_into(source, source_length, out, out_length,
 width, height, stride, out_stride, ...)` works directly on borrowed native byte
 planes. It preserves output padding. The caller keeps both allocations alive
 through the call. The input and output must be disjoint or share both address
-and stride. Fixed thresholding uses eight byte lanes per iteration, a scalar
-tail and constant auxiliary storage. Automatic thresholding merges four
-256-bin counters before writing output.
+and stride. DaoMai v0.2.15 or later is required for this entry point. It applies
+each threshold mode to 16-byte vectors with a scalar tail and constant
+auxiliary storage. Automatic thresholding merges four 256-bin counters before
+applying the same vector kernel.
 
 ## Gray8 morphology
 

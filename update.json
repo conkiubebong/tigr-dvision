@@ -14,7 +14,7 @@
     "histogram",
     "thresholding"
   ],
-  "latest": "v0.3.1",
+  "latest": "v0.3.2",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
@@ -49,6 +49,12 @@
     "v0.3.1": {
       "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.1/tigr_dvision-v0.3.1.zip",
       "sha256": "bea0c9d760a0168150647411292e64010ab8c48c480630ec7ee8d4c3837ee091",
+      "date": "2026-12-16",
+      "dependencies": {}
+    },
+    "v0.3.2": {
+      "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.2/tigr_dvision-v0.3.2.zip",
+      "sha256": "46c9b23d5ecbbacc928503f84f91f37e294d47c2f64260384cc2d7b5fba4a5b2",
       "date": "2026-12-16",
       "dependencies": {}
     }

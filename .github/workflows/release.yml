@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TIGR_REVISION: 872e4aa9552dce9a4d2f196bc4ef5e9cc43b171f
+  TIGR_REVISION: f7903bd174be3da0158eab8713559307f1b8f424
 
 jobs:
   build:
@@ -30,21 +30,21 @@ jobs:
       - name: Build the module drivers from the source ZIP
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.14-windows-x64-embeddable.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.15-windows-x64-embeddable.zip'
           $homeDir = Join-Path $env:RUNNER_TEMP 'daomai-package'
           $stdlib = Join-Path $PWD 'tigr/compiler'
-          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.14'
-          Invoke-WebRequest "$release/tigr-v0.2.14-windows-x64-embeddable.zip" -OutFile $archive
-          if ((Get-FileHash $archive).Hash -ne '2C35531CC5B9E51E53EA383EB262901757749169A4C144C99052D52E2032201C') {
+          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.15'
+          Invoke-WebRequest "$release/tigr-v0.2.15-windows-x64-embeddable.zip" -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '3F67369EFC4E4F22A3DB0A23DCFF827D7FC68132237BC976F0A23FD24369A9BB') {
             throw 'DaoMai archive checksum mismatch'
           }
           Expand-Archive $archive $homeDir
           $compiler = Join-Path $homeDir 'daomai.exe'
           $digest = (Get-FileHash $compiler).Hash
-          if ($digest -ne '4D5C84CAAF43A189D030EB4148DCBB8051ABE378F7D8A2FF8958600B2ED88AD3') {
+          if ($digest -ne 'E6C4BBDEFEF32997AFE371FB46196DEEBCE108240E689C42913AB4A102662ECC') {
             throw 'DaoMai executable checksum mismatch'
           }
-          Write-Host "DaoMai v0.2.14 revision $env:TIGR_REVISION SHA-256 $digest"
+          Write-Host "DaoMai v0.2.15 revision $env:TIGR_REVISION SHA-256 $digest"
 
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
           $null = New-Item -ItemType Directory -Path $bundle
