@@ -158,8 +158,46 @@ jobs:
   release:
     needs: smoke
     if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    uses: conkiubebong/Tigr/.github/workflows/module-release.yml@9e008b97c989b472852cf2f4f4f741457bd116af
-    with:
-      daomai-release: v0.2.14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dvision-source-and-drivers
+          path: bundle
+      - name: Publish the source ZIP tested by the desktop matrix
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          asset="tigr_dvision-$tag.zip"
+          expected="$(jq -er --arg tag "$tag" '.versions[$tag].sha256' update.json)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          (cd bundle && sha256sum -c SHA256SUMS)
+          printf '%s  %s\n' "$expected" bundle/tigr_dvision-source.zip | sha256sum -c -
+          cp bundle/tigr_dvision-source.zip "$asset"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --prerelease --verify-tag --title "Tigr DVision $tag" \
+              --notes "$(jq -er '.description' update.json)"
+          fi
+          state="$(gh release view "$tag" --json isDraft,assets)"
+          if [[ "$(jq -r '.isDraft' <<<"$state")" == true ]]; then
+            if [[ "$(jq -r '.assets | length' <<<"$state")" == 0 ]]; then
+              gh release upload "$tag" "$asset"
+            fi
+            mkdir draft-check
+            gh release download "$tag" --pattern "$asset" --dir draft-check
+            printf '%s  %s\n' "$expected" "draft-check/$asset" | sha256sum -c -
+            gh release edit "$tag" --draft=false --prerelease --latest=false
+          fi
+          mkdir public-check
+          curl --fail --location --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset" \
+            --output "public-check/$asset"
+          printf '%s  %s\n' "$expected" "public-check/$asset" | sha256sum -c -
+          gh release edit "$tag" --prerelease=false --latest
