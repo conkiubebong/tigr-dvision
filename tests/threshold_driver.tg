@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from dvision import Gray8Threshold, threshold_gray8, threshold_gray8_into, threshold_level_gray8
+
+
+def _reject_mode(source: bytearray, out: bytearray) -> None:
+    try:
+        threshold_gray8_into(source, out, 13, 9, 15, mode="invalid")
+        assert False
+    except ValueError:
+        pass
+
+
+def _memory(repetitions: int) -> None:
+    source: bytearray = bytearray(15 * 9)
+    out: bytearray = bytearray(13 * 9 + 1)
+    out[117] = u8(241)
+    for i in range(len(source)):
+        source[i] = u8((i * 17) & 255)
+    for i in range(repetitions):
+        assert threshold_gray8_into(source, out, 13, 9, 15, 127.0) == 127
+        cutoff: int = threshold_gray8_into(source, out, 13, 9, 15, method="otsu")
+        assert cutoff > 0 and cutoff < 255
+        cutoff2: int = threshold_level_gray8(source, 13, 9, 15, "kapur")
+        assert cutoff2 > 0 and cutoff2 < 255
+        reversed_image: Gray8Threshold = threshold_gray8(source, 13, 9, 15, mode="binary_inverse", method="triangle")
+        assert len(reversed_image.pixels) == 117
+        _reject_mode(source, out)
+        assert out[117] == u8(241)
+    print(repetitions)
+
+
+def _compare(args: list[str], at: int) -> None:
+    raw: list[int] = fs.read_bytes(args[at])
+    width: int = int(args[at + 1])
+    height: int = int(args[at + 2])
+    stride: int = int(args[at + 3])
+    method: str = args[at + 4]
+    mode: str = args[at + 5]
+    input_level: float = float(args[at + 6])
+    maximum: float = float(args[at + 7])
+    data: bytearray = bytearray(len(raw))
+    for i in range(len(raw)):
+        data[i] = u8(raw[i])
+    result: Gray8Threshold = threshold_gray8(data, width, height, stride, input_level, mode, maximum, method)
+    if method != "fixed":
+        assert result.level == threshold_level_gray8(data, width, height, stride, method)
+    assert result.level == threshold_gray8_into(data, data, width, height, stride, input_level, mode, maximum, method)
+    print(result.level)
+    for i in range(len(result.pixels)):
+        pixel: int = int(result.pixels[i])
+        assert int(data[i]) == pixel
+        print(pixel)
+    for i in range(width * height, len(data)):
+        assert data[i] == u8(raw[i])
+
+
+def _main(args: list[str]) -> None:
+    end: int = len(args) - 1
+    if end > 0 and args[end - 1] == "memory":
+        _memory(int(args[end]))
+    else:
+        _compare(args, len(args) - 8)
+
+
+_main(sys.argv)

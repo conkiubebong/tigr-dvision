@@ -1,6 +1,6 @@
 # TigrDaoMaiVison
 
-Numerical arrays and computer vision for Tigr: float64 matrices, histograms, frame differences, Gray8 contrast, morphology, distance transforms, connected components, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr_dvision`; it has no external Tigr module dependencies.
+TigrDaoMaiVison provides numerical arrays and computer vision for Tigr. It includes float64 matrices, histograms, frame differences, Gray8 contrast and thresholding, morphology, distance transforms, connected components, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr_dvision`, with no external Tigr module dependencies.
 
 ## Install
 
@@ -27,9 +27,9 @@ Build and run it as described in the [quick start](dvision/docs/quick-start.md).
 |---|---|---|
 | `vision` | the common array and image functions | [Quick start](dvision/docs/quick-start.md) |
 | `vision.array` | matrices, histograms, frame differences | [Arrays](dvision/docs/arrays.md), [Differences](dvision/docs/differences.md) |
-| `vision.image` | contrast, morphology, distance, components, matching, resize | [Filters](dvision/docs/filters.md), [Components](dvision/docs/components.md), [Template matching](dvision/docs/template-matching.md), [Resize](dvision/docs/resize.md) |
+| `vision.image` | contrast, thresholding, morphology, distance, components, matching, resize | [Filters](dvision/docs/filters.md), [Components](dvision/docs/components.md), [Template matching](dvision/docs/template-matching.md), [Resize](dvision/docs/resize.md) |
 | `vision.io` | image decoding and raw Android screenshots | [Image I/O](dvision/docs/image-io.md) |
 | `vision.simd` | x64-only entry points | [Platforms](dvision/docs/platforms.md) |
-| `dvision` | `vision.array` and `vision.image` functions under the module name (from the next release) | [Quick start](dvision/docs/quick-start.md) |
+| `dvision` | `vision.array` and `vision.image` functions under the module name | [Quick start](dvision/docs/quick-start.md) |
 
 Full index: [dvision/docs/README.md](dvision/docs/README.md). Licence: [MIT](dvision/LICENSE-MIT) or [Apache-2.0](dvision/LICENSE-APACHE), at your option. See [project naming](dvision/TRADEMARKS.md) for use of the TigrDaoMaiVison name.

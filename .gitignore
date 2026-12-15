@@ -1,5 +1,6 @@
 /out/
 /dist/
+work/
 __pycache__/
 .ruff_cache/
 __tgcache__/

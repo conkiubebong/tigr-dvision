@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TIGR_REVISION: f83980cf077ebbef3aa3282614cab1b2c553985f
+  TIGR_REVISION: 872e4aa9552dce9a4d2f196bc4ef5e9cc43b171f
 
 jobs:
   build:
@@ -30,27 +30,21 @@ jobs:
       - name: Build the module drivers from the source ZIP
         shell: pwsh
         run: |
-          $seed = Join-Path $env:RUNNER_TEMP 'seed.zip'
-          $homeDir = Join-Path $env:RUNNER_TEMP 'seed'
-          $compiler = Join-Path $env:RUNNER_TEMP 'daomai.exe'
+          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.14-windows-x64-embeddable.zip'
+          $homeDir = Join-Path $env:RUNNER_TEMP 'daomai-package'
           $stdlib = Join-Path $PWD 'tigr/compiler'
-          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.12'
-          Invoke-WebRequest "$release/tigr-v0.2.12-windows-x64-embeddable.zip" -OutFile $seed
-          if ((Get-FileHash $seed).Hash -ne 'C3BBEF70C930314A986007E480C0C0C21981E488D8B96DF05B14B426358BAECC') {
-            throw 'DaoMai seed checksum mismatch'
+          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.14'
+          Invoke-WebRequest "$release/tigr-v0.2.14-windows-x64-embeddable.zip" -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '2C35531CC5B9E51E53EA383EB262901757749169A4C144C99052D52E2032201C') {
+            throw 'DaoMai archive checksum mismatch'
           }
-          Expand-Archive $seed $homeDir
-          Push-Location tigr
-          try {
-            $paths = @('compiler', 'compiler/native', 'compiler/pipeline', 'compiler/interp', 'compiler/rt', 'compiler/wasm',
-                       'vendor/tigr_pe', 'vendor/tigr_bytesutil', 'vendor/tigr_sha256', 'vendor/tigr_checksums') |
-              ForEach-Object { '--path'; $_ }
-            & "$homeDir/daomai.exe" build cli/daomai.tg @paths --release -o $compiler
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Pop-Location
+          Expand-Archive $archive $homeDir
+          $compiler = Join-Path $homeDir 'daomai.exe'
+          $digest = (Get-FileHash $compiler).Hash
+          if ($digest -ne '4D5C84CAAF43A189D030EB4148DCBB8051ABE378F7D8A2FF8958600B2ED88AD3') {
+            throw 'DaoMai executable checksum mismatch'
           }
-          Write-Host "DaoMai revision $env:TIGR_REVISION SHA-256 $((Get-FileHash $compiler).Hash)"
+          Write-Host "DaoMai v0.2.14 revision $env:TIGR_REVISION SHA-256 $digest"
 
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
           $null = New-Item -ItemType Directory -Path $bundle
@@ -67,15 +61,15 @@ jobs:
           try {
             foreach ($target in @('windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64', 'android-arm64', 'android-armv7')) {
               $destination = New-Item -ItemType Directory -Path (Join-Path $bundle $target)
-              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'resize_driver', 'correlation_driver', 'components_portable', 'difference_portable')
+              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'resize_driver', 'threshold_driver', 'correlation_driver', 'components_portable', 'difference_portable')
               if ($target -notlike 'android-*') {
                 $drivers += @('gray8_stats_driver', 'template_driver', 'matrix_driver')
               }
-              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver', 'resize_packed_driver') }
+              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver', 'resize_packed_driver', 'threshold_packed_driver') }
               foreach ($driver in $drivers) {
                 $name = if ($target -eq 'windows-x64') { "$driver.exe" } else { $driver }
                 $flags = @()
-                if ($target -eq 'windows-x64' -and $driver -eq 'resize_driver') { $flags += '--mem-stats' }
+                if ($target -eq 'windows-x64' -and $driver -in @('resize_driver', 'threshold_driver', 'threshold_packed_driver')) { $flags += '--mem-stats' }
                 & $compiler build "$driver.tg" --path $stdlib --release --strict --target $target @flags -o (Join-Path $destination.FullName $name)
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
@@ -109,7 +103,7 @@ jobs:
           - runner: macos-15-intel
             target: macos-x64
             suffix: ''
-          - runner: macos-26
+          - runner: xcode-27
             target: macos-arm64
             suffix: ''
     runs-on: ${{ matrix.runner }}
@@ -149,6 +143,8 @@ jobs:
           options=()
           if [[ "$DVISION_TARGET" == windows-x64 ]]; then options+=(--memory); fi
           python -B tests/check_resize.py "$dir/resize_driver$DVISION_SUFFIX" "${options[@]}"
+          if [[ "$DVISION_TARGET" == *-x64 ]]; then options+=(--packed "$dir/threshold_packed_driver$DVISION_SUFFIX"); fi
+          python -B tests/check_threshold.py "$dir/threshold_driver$DVISION_SUFFIX" "${options[@]}"
           "$dir/components_portable$DVISION_SUFFIX"
           "$dir/difference_portable$DVISION_SUFFIX"
           if [[ "$DVISION_TARGET" == *-x64 ]]; then
@@ -166,4 +162,4 @@ jobs:
       contents: write
     uses: conkiubebong/Tigr/.github/workflows/module-release.yml@9e008b97c989b472852cf2f4f4f741457bd116af
     with:
-      daomai-release: v0.2.12
+      daomai-release: v0.2.14

@@ -1,0 +1,240 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from ..array import histogram_u8
+from ._shape import _plane_row_bytes
+
+
+class Gray8Threshold:
+    """The applied cutoff and a tightly packed Gray8 result."""
+    level: int
+    pixels: bytearray
+
+    def __init__(self, level: int, pixels: bytearray) -> None:
+        self.level = level
+        self.pixels = pixels
+
+
+def _threshold_mode(mode: str) -> int:
+    if mode == "binary":
+        return 0
+    if mode == "binary_inverse":
+        return 1
+    if mode == "truncate":
+        return 2
+    if mode == "to_zero":
+        return 3
+    if mode == "to_zero_inverse":
+        return 4
+    raise ValueError("invalid Gray8 threshold mode")
+
+
+def _threshold_method(method: str) -> int:
+    if method == "fixed":
+        return 0
+    if method == "otsu":
+        return 1
+    if method == "triangle":
+        return 2
+    if method == "kapur":
+        return 3
+    raise ValueError("invalid Gray8 threshold method")
+
+
+def _threshold_floor(level: float) -> int:
+    if not (level >= -9007199254740991.0 and level <= 9007199254740991.0):
+        raise ValueError("Gray8 threshold must be finite and within the exact integer range")
+    truncated: int = int(level)
+    return truncated - int(level < float(truncated))
+
+
+def _threshold_max(value: float) -> int:
+    if not (value >= -2147483648.0 and value <= 2147483647.0):
+        raise ValueError("Gray8 maximum must be finite and within the signed 32-bit range")
+    maximum: float = max(0.0, min(255.0, value))
+    truncated: int = int(maximum)
+    fraction: float = maximum - float(truncated)
+    return truncated + int(fraction > 0.5 or (fraction == 0.5 and (truncated & 1) != 0))
+
+
+def _otsu_level(counts: list[int], total: int) -> int:
+    reciprocal: float = 1.0 / float(total)
+    mean: float = 0.0
+    for i in range(1, 256):
+        mean += float(i) * float(counts[i])
+    mean *= reciprocal
+    lower_mass: float = 0.0
+    lower_mean: float = 0.0
+    score: float = 0.0
+    level: int = 0
+    for i in range(256):
+        probability: float = float(counts[i]) * reciprocal
+        lower_mean *= lower_mass
+        lower_mass += probability
+        upper_mass: float = 1.0 - lower_mass
+        # Evaluate all cuts in order with the same normalization on every host.
+        if min(lower_mass, upper_mass) >= 1.1920928955078125e-7:
+            lower_mean = (lower_mean + float(i) * probability) / lower_mass
+            upper_mean: float = (mean - lower_mass * lower_mean) / upper_mass
+            gap: float = lower_mean - upper_mean
+            variance: float = ((lower_mass * upper_mass) * gap) * gap
+            if variance > score:
+                score = variance
+                level = i
+    return level
+
+
+def _triangle_level(counts: list[int]) -> int:
+    first: int = 0
+    last: int = 255
+    while counts[first] == 0:
+        first += 1
+    while counts[last] == 0:
+        last -= 1
+    peak: int = first
+    for i in range(first + 1, last + 1):
+        if counts[i] > counts[peak]:
+            peak = i
+    first = max(0, first - 1)
+    last = min(255, last + 1)
+    direction: int = 1
+    endpoint: int = first
+    if last - peak > peak - first:
+        direction = -1
+        endpoint = last
+    # Compare distances from the same line without dividing by its length.
+    height: float = float(counts[peak])
+    length: int = abs(peak - endpoint)
+    level: int = endpoint
+    # The reference starts at zero before translating the histogram axis to the endpoint.
+    origin: int = endpoint if direction > 0 else 255 - endpoint
+    best: float = -height * float(origin)
+    for offset in range(1, length + 1):
+        sample: int = endpoint + direction * offset
+        distance: float = height * float(offset) - float(length) * float(counts[sample])
+        if distance > best:
+            best = distance
+            level = sample
+    return level - direction
+
+
+def _log_count(count: int) -> float:
+    # Reduce the mantissa to [1/sqrt(2), sqrt(2)] before summing the odd series.
+    exponent: int = 0
+    mantissa: float = float(count)
+    while mantissa > 1.4142135623730951:
+        mantissa *= 0.5
+        exponent += 1
+    ratio: float = (mantissa - 1.0) / (mantissa + 1.0)
+    square: float = ratio * ratio
+    series: float = 0.0
+    for odd in range(23, 0, -2):
+        series = 1.0 / float(odd) + square * series
+    return (2.0 * ratio) * series + 0.6931471805599453 * float(exponent)
+
+
+def _kapur_level(counts: list[int], total: int) -> int:
+    # For a class with mass n, entropy is log(n) minus sum(c * log(c)) / n.
+    terms: list[float] = []
+    terms.resize(256)
+    all_terms: float = 0.0
+    for i in range(256):
+        if counts[i] > 1:
+            count: float = float(counts[i])
+            terms[i] = count * _log_count(counts[i])
+            all_terms += terms[i]
+    lower_mass: int = 0
+    lower_terms: float = 0.0
+    best: float = -1.0
+    level: int = 0
+    for i in range(255):
+        lower_mass += counts[i]
+        lower_terms += terms[i]
+        upper_mass: int = total - lower_mass
+        if counts[i] > 0 and upper_mass > 0:
+            lower: float = float(lower_mass)
+            upper: float = float(upper_mass)
+            entropy: float = (_log_count(lower_mass) - lower_terms / lower
+                              + _log_count(upper_mass) - (all_terms - lower_terms) / upper)
+            if entropy > best + 1e-12:
+                best = entropy
+                level = i
+    return level
+
+
+def _histogram_level(counts: list[int], size: int, method: int) -> int:
+    if method == 1:
+        return _otsu_level(counts, size)
+    if method == 2:
+        return _triangle_level(counts)
+    return _kapur_level(counts, size)
+
+
+def _level_gray8(data: bytearray, width: int, height: int, stride: int, level: float, method: int) -> int:
+    if method == 0:
+        return _threshold_floor(level)
+    counts: list[int] = histogram_u8(data, width, height, stride)
+    return _histogram_level(counts, width * height, method)
+
+
+def _threshold_table(level: int, mode: int, maximum: int) -> bytearray:
+    table: bytearray = bytearray(256)
+    for i in range(256):
+        above: bool = i > level
+        if mode == 0:
+            table[i] = u8(maximum if above else 0)
+        elif mode == 1:
+            table[i] = u8(0 if above else maximum)
+        elif mode == 2:
+            table[i] = u8(max(0, min(i, level)))
+        elif mode == 3:
+            table[i] = u8(i if above else 0)
+        else:
+            table[i] = u8(0 if above else i)
+    return table
+
+
+def _apply_threshold(data: bytearray, out: bytearray, width: int, height: int, stride: int,
+                     level: int, mode: int, maximum: int) -> None:
+    table: bytearray = _threshold_table(level, mode, maximum)
+    if stride == width:
+        for i in range(width * height):
+            out[i] = table[int(data[i])]
+    else:
+        for y in range(height):
+            src: int = y * stride
+            dest: int = y * width
+            for x in range(width):
+                out[dest + x] = table[int(data[src + x])]
+
+
+def threshold_level_gray8(data: bytearray, width: int, height: int, stride: int, method: str = "otsu") -> int:
+    """Find an automatic Gray8 cutoff without creating output pixels."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    algorithm: int = _threshold_method(method)
+    if algorithm == 0:
+        raise ValueError("threshold level requires an automatic method")
+    return _level_gray8(data, width, height, stride, 0.0, algorithm)
+
+
+def threshold_gray8(data: bytearray, width: int, height: int, stride: int, level: float = 0.0,
+                    mode: str = "binary", max_value: float = 255.0, method: str = "fixed") -> Gray8Threshold:
+    """Return the cutoff and the newly allocated packed Gray8 threshold result."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    operation: int = _threshold_mode(mode)
+    maximum: int = _threshold_max(max_value)
+    cutoff: int = _level_gray8(data, width, height, stride, level, _threshold_method(method))
+    out: bytearray = bytearray(width * height)
+    _apply_threshold(data, out, width, height, stride, cutoff, operation, maximum)
+    return Gray8Threshold(cutoff, out)
+
+
+def threshold_gray8_into(data: bytearray, out: bytearray, width: int, height: int, stride: int,
+                         level: float = 0.0, mode: str = "binary", max_value: float = 255.0,
+                         method: str = "fixed") -> int:
+    """Write a tightly packed Gray8 result and return its cutoff. The buffers may be the same."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    _plane_row_bytes(len(out), width, height, width, 1)
+    operation: int = _threshold_mode(mode)
+    maximum: int = _threshold_max(max_value)
+    cutoff: int = _level_gray8(data, width, height, stride, level, _threshold_method(method))
+    _apply_threshold(data, out, width, height, stride, cutoff, operation, maximum)
+    return cutoff

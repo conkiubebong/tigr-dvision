@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from ._threshold import _histogram_level, _threshold_floor, _threshold_max, _threshold_method, _threshold_mode
+
+
+_BYTE_LANES: int = 0x00ff00ff00ff00ff
+_LANE_ONES: int = 0x0001000100010001
+_ODD_FLAGS: int = 0x0100010001000100
+_BYTE_ONES: int = 0x0101010101010101
+_ADDRESS_LIMIT: int = 0x7fffffffffffffff
+
+
+def _threshold_span(address: int, length: int, width: int, height: int, stride: int) -> int:
+    if address < 1 or width < 1 or height < 1 or stride < width or length < width:
+        raise ValueError("invalid packed Gray8 plane")
+    if height - 1 > (length - width) // stride:
+        raise ValueError("packed Gray8 plane storage is too short")
+    extent: int = (height - 1) * stride + width
+    if address > _ADDRESS_LIMIT - extent:
+        raise ValueError("invalid packed Gray8 address span")
+    return extent
+
+
+def _packed_level(source: int, width: int, height: int, stride: int, level: float, method: int) -> int:
+    if method == 0:
+        return _threshold_floor(level)
+    counts: list[int] = []
+    counts.resize(1024)
+    # Separate adjacent samples into four independent histograms.
+    bins: i64 = i64(mem.address_of(counts))
+    whole: int = width & -4
+    src: i64 = i64(source)
+    for y in range(height):
+        address: i64 = src
+        for x in range(0, whole, 4):
+            word: int = mem.read_u32(int(address))
+            bin0: int = int(bins.wrapping_add(i64((word & 255) << 3)))
+            bin1: int = int(bins.wrapping_add(i64(((word >> 8) & 255) * 8 + 2048)))
+            bin2: int = int(bins.wrapping_add(i64(((word >> 16) & 255) * 8 + 4096)))
+            bin3: int = int(bins.wrapping_add(i64((word >> 24) * 8 + 6144)))
+            mem.write_u64(bin0, int(i64(mem.read_u64(bin0)).wrapping_add(i64(1))))
+            mem.write_u64(bin1, int(i64(mem.read_u64(bin1)).wrapping_add(i64(1))))
+            mem.write_u64(bin2, int(i64(mem.read_u64(bin2)).wrapping_add(i64(1))))
+            mem.write_u64(bin3, int(i64(mem.read_u64(bin3)).wrapping_add(i64(1))))
+            address = address.wrapping_add(i64(4))
+        for x in range(whole, width):
+            counts[mem.read_u8(int(address))] += 1
+            address = address.wrapping_add(i64(1))
+        src = src.wrapping_add(i64(stride))
+    for i in range(256):
+        counts[i] += counts[i + 256] + counts[i + 512] + counts[i + 768]
+    return _histogram_level(counts, width * height, method)
+
+
+def threshold_gray8_packed_into(source: int, source_length: int, out: int, out_length: int, width: int,
+                                height: int, stride: int, out_stride: int, level: float = 0.0,
+                                mode: str = "binary", max_value: float = 255.0, method: str = "fixed") -> int:
+    """Threshold borrowed native Gray8 planes and preserve destination padding.
+
+    The caller owns both allocations. They may be disjoint or have the same address and stride.
+    """
+    source_span: int = _threshold_span(source, source_length, width, height, stride)
+    out_span: int = _threshold_span(out, out_length, width, height, out_stride)
+    if source != out or stride != out_stride:
+        if source < out + out_span and out < source + source_span:
+            raise ValueError("overlapping packed Gray8 threshold planes")
+    operation: int = _threshold_mode(mode)
+    maximum: int = _threshold_max(max_value)
+    cutoff: int = _packed_level(source, width, height, stride, level, _threshold_method(method))
+    limit: int = max(-1, min(255, cutoff))
+    low_keep: int = -int(operation == 2 or operation == 4)
+    high_keep: int = -int(operation == 3)
+    low_value: int = maximum if operation == 1 else 0
+    high_value: int = maximum if operation == 0 else (max(0, limit) if operation == 2 else 0)
+    low_bytes: int = int(i64(low_value).wrapping_mul(i64(_BYTE_ONES)))
+    high_bytes: int = int(i64(high_value).wrapping_mul(i64(_BYTE_ONES)))
+    bias: i64 = i64((255 - limit) * _LANE_ONES)
+    bulk: int = width & -8
+    src: i64 = i64(source)
+    dst: i64 = i64(out)
+    for y in range(height):
+        read: i64 = src
+        write: i64 = dst
+        for x in range(0, bulk, 8):
+            sample: int = mem.read_u64(int(read))
+            flags: int = (sample >> 7) & _BYTE_ONES
+            if limit != 127:
+                # In each 16-bit lane the ninth bit is set exactly when pixel > limit.
+                even: int = int(i64(sample & _BYTE_LANES).wrapping_add(bias))
+                odd: int = int(i64((sample >> 8) & _BYTE_LANES).wrapping_add(bias))
+                flags = ((even >> 8) & _LANE_ONES) | (odd & _ODD_FLAGS)
+            selected: int = int(i64(flags).wrapping_mul(i64(255)))
+            low: int = (sample & low_keep) | low_bytes
+            high: int = (sample & high_keep) | high_bytes
+            mem.write_u64(int(write), low ^ ((low ^ high) & selected))
+            read = read.wrapping_add(i64(8))
+            write = write.wrapping_add(i64(8))
+        for x in range(bulk, width):
+            pixel: int = mem.read_u8(int(read))
+            result: int = (pixel & high_keep) | high_value if pixel > limit else (pixel & low_keep) | low_value
+            mem.write_u8(int(write), result)
+            read = read.wrapping_add(i64(1))
+            write = write.wrapping_add(i64(1))
+        src = src.wrapping_add(i64(stride))
+        dst = dst.wrapping_add(i64(out_stride))
+    return cutoff

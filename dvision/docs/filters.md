@@ -24,6 +24,56 @@ result: bytearray = robust_contrast_gray8(data, 3, 1, 3, low_quantile=0, high_qu
 print(int(result[0]), int(result[1]), int(result[2]))    # 0 128 255
 ```
 
+## Gray8 thresholding
+
+```tigr
+from dvision import Gray8Threshold, threshold_gray8, threshold_level_gray8
+
+source: bytearray = [8, 37, 51, 210, 230]
+cutoff: int = threshold_level_gray8(source, 5, 1, 5, "otsu")
+mask: Gray8Threshold = threshold_gray8(source, 5, 1, 5, float(cutoff))
+print(mask.level, int(mask.pixels[2]), int(mask.pixels[3]))    # 51 0 255
+```
+
+`threshold_gray8(data, width, height, stride, level=0.0, mode="binary",
+max_value=255.0, method="fixed")` returns the applied integer `level` and
+packed `pixels`. `threshold_gray8_into(data, out, width, height, stride, ...)`
+returns the integer cutoff and writes the first `width * height` bytes of `out`.
+The same managed buffer can serve as input and output. With padded input rows,
+the result is compacted toward the start of that buffer.
+
+| `mode` | Sample at or below cutoff | Sample above cutoff |
+| --- | --- | --- |
+| `binary` | Zero | `max_value` |
+| `binary_inverse` | `max_value` | Zero |
+| `truncate` | Input sample | Cutoff clamped to 0 through 255 |
+| `to_zero` | Zero | Input sample |
+| `to_zero_inverse` | Input sample | Zero |
+
+The fixed cutoff is rounded down. `max_value` is rounded to nearest with ties
+to even and clamped to 0 through 255. It supplies pixels in the binary modes.
+The image must have positive dimensions and room for every padded row. A fixed
+cutoff must be finite and in the exact integer range of binary64. `max_value`
+must be finite and in the signed 32-bit range. Invalid arguments raise
+`ValueError` before output changes.
+
+`threshold_level_gray8(data, width, height, stride, method="otsu")` computes
+an automatic cutoff without writing pixels. The same methods are available
+through `method` on both output APIs. `otsu` maximizes between-class variance,
+`triangle` measures histogram distance from a line, and `kapur` maximizes
+combined class entropy. These methods ignore fixed `level`. The OpenCV
+compatibility oracle for Otsu selects its non-IPP implementation to pin the
+rounding of tie-sensitive cuts. Some IPP builds select a different cutoff in
+those cases. [OpenCV threshold modes](https://docs.opencv.org/4.12.0/d7/d1b/group__imgproc__misc.html)
+
+On x64, `threshold_gray8_packed_into(source, source_length, out, out_length,
+width, height, stride, out_stride, ...)` works directly on borrowed native byte
+planes. It preserves output padding. The caller keeps both allocations alive
+through the call. The input and output must be disjoint or share both address
+and stride. Fixed thresholding uses eight byte lanes per iteration, a scalar
+tail and constant auxiliary storage. Automatic thresholding merges four
+256-bin counters before writing output.
+
 ## Gray8 morphology
 
 ```tigr
