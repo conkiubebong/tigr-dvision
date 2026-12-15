@@ -40,8 +40,8 @@ def _window_sad(image: bytearray, offset: int, stride: int, needle: bytearray, l
         row: int = offset + y * stride
         for i in range(layout.row_bytes):
             total += abs(int(image[row + i]) - int(needle[start + i]))
-            if total > ceiling:
-                return -1
+        if total > ceiling:
+            return -1
     return total
 
 
@@ -134,6 +134,49 @@ def _approximate(image: bytearray, width: int, height: int, stride: int, needle:
                 left += columns[i]
 
 
+def _shrink4(plane: bytearray, width: int, height: int, stride: int) -> bytearray:
+    out_width: int = width // 4
+    out_height: int = height // 4
+    out: bytearray = bytearray(out_width * out_height)
+    for y in range(out_height):
+        for x in range(out_width):
+            total: int = 8
+            for dy in range(4):
+                at: int = (y * 4 + dy) * stride + x * 4
+                total += int(plane[at]) + int(plane[at + 1]) + int(plane[at + 2]) + int(plane[at + 3])
+            out[y * out_width + x] = u8(total >> 4)
+    return out
+
+
+def _incumbent(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
+               layout: _TemplateLayout) -> int:
+    # A coarse search on quarter-size copies proposes a position. The exact
+    # difference there bounds the best score from above, so it only lowers
+    # the starting ceiling of the exhaustive scan.
+    nw: int = layout.width // 4
+    nh: int = layout.height // 4
+    if nw < 4 or nh < 4:
+        return -1
+    coarse: bytearray = _shrink4(image, width, height, stride)
+    small: bytearray = _shrink4(needle, layout.width, layout.height, layout.stride)
+    cw: int = width // 4
+    small_layout: _TemplateLayout = _TemplateLayout(nw, nh, nw, nw, 1)
+    seed: TemplateMatch = TemplateMatch()
+    _approximate(coarse, cw, height // 4, cw, small, small_layout, 1152921504606846976, seed)
+    if seed.x < 0:
+        return -1
+    best: int = -1
+    for dy in range(-4, 5):
+        for dx in range(-4, 5):
+            x: int = seed.x * 4 + dx
+            y: int = seed.y * 4 + dy
+            if x >= 0 and y >= 0 and x <= width - layout.width and y <= height - layout.height:
+                value: int = _window_sad(image, y * stride + x, stride, needle, layout, 1152921504606846976)
+                if best < 0 or value < best:
+                    best = value
+    return best
+
+
 def find_template(image: bytearray, width: int, height: int, stride: int,
                   needle: bytearray, needle_width: int, needle_height: int, needle_stride: int,
                   channels: int, max_sad: int = 0) -> TemplateMatch:
@@ -158,5 +201,10 @@ def find_template(image: bytearray, width: int, height: int, stride: int,
     if max_sad == 0:
         _exact(image, width, height, stride, needle, layout, hit)
     else:
-        _approximate(image, width, height, stride, needle, layout, max_sad, hit)
+        ceiling: int = max_sad
+        if channels == 1 and needle_width * needle_height >= 1024 and (width - needle_width + 1) * (height - needle_height + 1) >= 65536:
+            start: int = _incumbent(image, width, height, stride, needle, layout)
+            if start >= 0 and start < ceiling:
+                ceiling = start
+        _approximate(image, width, height, stride, needle, layout, ceiling, hit)
     return hit
