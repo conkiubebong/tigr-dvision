@@ -43,7 +43,7 @@ jobs:
           Push-Location tigr
           try {
             $paths = @('compiler', 'compiler/native', 'compiler/pipeline', 'compiler/interp', 'compiler/rt', 'compiler/wasm',
-                       'vendor/tigr_pe', 'vendor/tigr_bytesutil', 'vendor/tigr_sha256') |
+                       'vendor/tigr-pe', 'vendor/tigr-bytesutil', 'vendor/tigr-sha256') |
               ForEach-Object { '--path'; $_ }
             & "$homeDir/daomai.exe" build cli/daomai.tg @paths --release -o $compiler
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -108,7 +108,7 @@ jobs:
           - runner: macos-15-intel
             target: macos-x64
             suffix: ''
-          - runner: macos-15
+          - runner: macos-26
             target: macos-arm64
             suffix: ''
     runs-on: ${{ matrix.runner }}
