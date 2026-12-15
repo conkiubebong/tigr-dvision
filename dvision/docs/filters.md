@@ -66,14 +66,14 @@ compatibility oracle for Otsu selects its non-IPP implementation to pin the
 rounding of tie-sensitive cuts. Some IPP builds select a different cutoff in
 those cases. [OpenCV threshold modes](https://docs.opencv.org/4.12.0/d7/d1b/group__imgproc__misc.html)
 
-On x64, `threshold_gray8_packed_into(source, source_length, out, out_length,
+`threshold_gray8_packed_into(source, source_length, out, out_length,
 width, height, stride, out_stride, ...)` works directly on borrowed native byte
 planes. It preserves output padding. The caller keeps both allocations alive
 through the call. The input and output must be disjoint or share both address
-and stride. DaoMai v0.2.15 or later is required for this entry point. It applies
-each threshold mode to 16-byte vectors with a scalar tail and constant
-auxiliary storage. Automatic thresholding merges four 256-bin counters before
-applying the same vector kernel.
+and stride. DaoMai v0.2.16 or later is required for this entry point. x64 and
+ARM64 apply each threshold mode to 16-byte vectors with a scalar tail. ARMv7
+uses a scalar pass. Automatic thresholding uses the packed histogram to select
+the cutoff, then applies the same threshold kernel as the fixed method.
 
 ## Gray8 morphology
 

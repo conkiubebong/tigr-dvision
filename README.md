@@ -4,6 +4,8 @@ TigrDaoMaiVison provides numerical arrays and computer vision for Tigr. It inclu
 
 ## Install
 
+Use DaoMai v0.2.16 or later for this release.
+
 ```sh
 daomai install tigr_dvision
 ```

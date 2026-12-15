@@ -20,6 +20,8 @@ print(product.at(0, 0))    # 17.0
 ## Histograms
 
 - `histogram_u8(data, width, height, stride)` returns 256 integer counts for a strided two-dimensional byte array. The buffer must contain every padded row. Padding is excluded and an empty shape returns zero counts. The implementation selects between direct counting and counting runs of equal values. Both paths count every sample exactly.
+- `histogram_u8_packed(source, source_length, width, height, stride)` counts a borrowed native Gray8 plane and returns 256 integer counts. The length is in bytes and can end at the last active pixel. An empty shape returns zero counts and accepts a null source.
+- `histogram_u8_packed_into(source, source_length, width, height, stride, counts)` overwrites the first 256 counters and preserves the suffix. Supply at least 256 elements and keep the source disjoint from the counters. The packed APIs require DaoMai v0.2.16 and use the native histogram kernel.
 - `histogram_rank_u8(counts, rank)` selects the sample at a zero-based rank in sorted order without sorting the bytes. Negative counts and ranks outside the represented samples raise `ValueError`.
 
 ```tigr

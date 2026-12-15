@@ -12,7 +12,11 @@ statistics drivers for Android.
 `difference_bounds_u8_packed` and `component_stats_gray8_packed` take raw buffer
 addresses and need a backend with native `mem` reads. The checked
 `difference_bounds_u8` and `component_stats_gray8` take `bytearray` values.
-The workflow builds the packed drivers only for the x64 targets.
+The workflow builds those two packed drivers only for the x64 targets.
+
+`histogram_u8_packed`, `histogram_u8_packed_into` and `threshold_gray8_packed_into`
+run natively on all six targets with DaoMai v0.2.16. The desktop workflow runs
+these drivers, and the Android binaries are checked on a device before release.
 
 ## x64 entry points (`vision.simd`)
 

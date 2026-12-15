@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TIGR_REVISION: f7903bd174be3da0158eab8713559307f1b8f424
+  TIGR_REVISION: acb63f491d72333c0d77bb894aadd48b51c40d3e
 
 jobs:
   build:
@@ -30,21 +30,21 @@ jobs:
       - name: Build the module drivers from the source ZIP
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.15-windows-x64-embeddable.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.16-windows-x64-embeddable.zip'
           $homeDir = Join-Path $env:RUNNER_TEMP 'daomai-package'
           $stdlib = Join-Path $PWD 'tigr/compiler'
-          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.15'
-          Invoke-WebRequest "$release/tigr-v0.2.15-windows-x64-embeddable.zip" -OutFile $archive
-          if ((Get-FileHash $archive).Hash -ne '3F67369EFC4E4F22A3DB0A23DCFF827D7FC68132237BC976F0A23FD24369A9BB') {
+          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.16'
+          Invoke-WebRequest "$release/tigr-v0.2.16-windows-x64-embeddable.zip" -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne 'ADAFA5CE43895B4A7331C9BABF9648B90430A88EB2ED3E4F8B8E20543DEDDDBC') {
             throw 'DaoMai archive checksum mismatch'
           }
           Expand-Archive $archive $homeDir
           $compiler = Join-Path $homeDir 'daomai.exe'
           $digest = (Get-FileHash $compiler).Hash
-          if ($digest -ne 'E6C4BBDEFEF32997AFE371FB46196DEEBCE108240E689C42913AB4A102662ECC') {
+          if ($digest -ne '63ECA3423C2237EE73CF565AFD0B38C2D53399A0BF30DC7C477F61C76B101639') {
             throw 'DaoMai executable checksum mismatch'
           }
-          Write-Host "DaoMai v0.2.15 revision $env:TIGR_REVISION SHA-256 $digest"
+          Write-Host "DaoMai v0.2.16 revision $env:TIGR_REVISION SHA-256 $digest"
 
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
           $null = New-Item -ItemType Directory -Path $bundle
@@ -61,11 +61,11 @@ jobs:
           try {
             foreach ($target in @('windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64', 'android-arm64', 'android-armv7')) {
               $destination = New-Item -ItemType Directory -Path (Join-Path $bundle $target)
-              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'resize_driver', 'threshold_driver', 'correlation_driver', 'components_portable', 'difference_portable')
+              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'resize_driver', 'threshold_driver', 'threshold_packed_driver', 'histogram_packed_driver', 'correlation_driver', 'components_portable', 'difference_portable')
               if ($target -notlike 'android-*') {
                 $drivers += @('gray8_stats_driver', 'template_driver', 'matrix_driver')
               }
-              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver', 'resize_packed_driver', 'threshold_packed_driver') }
+              if ($target -like '*-x64') { $drivers += @('components_driver', 'difference_driver', 'difference_simd_driver', 'resize_packed_driver') }
               foreach ($driver in $drivers) {
                 $name = if ($target -eq 'windows-x64') { "$driver.exe" } else { $driver }
                 $flags = @()
@@ -137,14 +137,14 @@ jobs:
           dir="bundle/$DVISION_TARGET"
           chmod +x "$dir"/*
           python -m pip install --only-binary=:all: numpy==2.2.6 opencv-python-headless==4.12.0.88 Pillow==12.1.0
-          for check in image_io morphology distance gray8_stats correlation template matrix; do
+          for check in image_io morphology distance correlation template matrix; do
             python -B "tests/check_$check.py" "$dir/${check}_driver$DVISION_SUFFIX"
           done
+          python -B tests/check_gray8_stats.py "$dir/gray8_stats_driver$DVISION_SUFFIX" --packed "$dir/histogram_packed_driver$DVISION_SUFFIX"
           options=()
           if [[ "$DVISION_TARGET" == windows-x64 ]]; then options+=(--memory); fi
           python -B tests/check_resize.py "$dir/resize_driver$DVISION_SUFFIX" "${options[@]}"
-          if [[ "$DVISION_TARGET" == *-x64 ]]; then options+=(--packed "$dir/threshold_packed_driver$DVISION_SUFFIX"); fi
-          python -B tests/check_threshold.py "$dir/threshold_driver$DVISION_SUFFIX" "${options[@]}"
+          python -B tests/check_threshold.py "$dir/threshold_driver$DVISION_SUFFIX" --packed "$dir/threshold_packed_driver$DVISION_SUFFIX" "${options[@]}"
           "$dir/components_portable$DVISION_SUFFIX"
           "$dir/difference_portable$DVISION_SUFFIX"
           if [[ "$DVISION_TARGET" == *-x64 ]]; then

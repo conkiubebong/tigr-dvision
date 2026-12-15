@@ -63,10 +63,41 @@ def verify(driver, path):
         np.testing.assert_array_equal(actual[256:], [0, 128, 255])
 
 
+def verify_packed(driver, path):
+    check_output([driver], timeout=10)
+    rng = np.random.default_rng(716982)
+    shapes = ((1, 1, 7), (31, 5, 0), (257, 4, 11), (519, 6, 0),
+              (65528, 1, 0), (385, 171, 0), (731, 91, 9))
+    for width, height, pad in shapes:
+        stride = width + pad
+        pixels = np.full((height, stride), 239, dtype=np.uint8)
+        view = pixels[:, :width]
+        for pattern in ("random", "flat", "alternating"):
+            if pattern == "random":
+                view[:] = rng.integers(0, 256, size=view.shape, dtype=np.uint8)
+            elif pattern == "flat":
+                view[:] = 255
+            else:
+                view[:, ::2] = 0
+                view[:, 1::2] = 255
+            # The last row need not have allocated padding.
+            path.write_bytes(pixels.tobytes()[: (height - 1) * stride + width])
+            raw = check_output([driver, *map(str, (path, width, height, stride))], timeout=10)
+            actual = np.asarray(raw.split(), dtype=np.int64)
+            np.testing.assert_array_equal(actual, np.bincount(view.ravel(), minlength=256))
+            opencv = cv2.calcHist([view], [0], None, [256], [0, 256]).ravel()
+            np.testing.assert_array_equal(actual, opencv)
+    print(f"PASS {len(shapes) * 3} packed Gray8 histograms against OpenCV and NumPy")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("driver", type=Path)
+    parser.add_argument("--packed", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
-        verify(args.driver.resolve(), Path(temp) / "image.gray")
+        path = Path(temp) / "image.gray"
+        verify(args.driver.resolve(), path)
+        if args.packed:
+            verify_packed(args.packed.resolve(), path)
     print("PASS histograms, rank limits, exact contrast, padded rows, reuse and aliasing")

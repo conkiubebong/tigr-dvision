@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+
+
+_PACKED_ADDRESS_MASK: int = 0x00ffffffffffffff
+
+
+def histogram_u8_packed_into(source: int, source_length: int, width: int, height: int,
+                             stride: int, counts: list[int]) -> None:
+    """Overwrite the first 256 bins with counts from a borrowed Gray8 plane."""
+    if width < 0 or height < 0 or stride < width or source_length < 0 or len(counts) < 256:
+        raise ValueError("invalid packed byte histogram shape or storage")
+    pixels: bool = width > 0 and height > 0
+    bins: int = mem.address_of(counts)
+    if pixels:
+        if source_length < width or height - 1 > (source_length - width) // stride:
+            raise ValueError("packed byte histogram source is too short")
+        extent: int = (height - 1) * stride + width
+        start: int = source & _PACKED_ADDRESS_MASK
+        output: int = bins & _PACKED_ADDRESS_MASK
+        if start == 0 or start > _PACKED_ADDRESS_MASK - extent:
+            raise ValueError("invalid packed byte histogram source span")
+        if start < output + 2048 and output < start + extent:
+            raise ValueError("packed byte histogram source overlaps the counters")
+    for i in range(256):
+        counts[i] = 0
+    if not pixels:
+        return
+    if stride == width:
+        if mem.histogram_u8_span(bins, source, width * height) != 0:
+            raise ValueError("invalid native byte histogram span")
+        return
+    for y in range(height):
+        address: int = int(i64(source).wrapping_add(i64(y * stride)))
+        if mem.histogram_u8_span(bins, address, width) != 0:
+            raise ValueError("invalid native byte histogram row")
+
+
+def histogram_u8_packed(source: int, source_length: int, width: int, height: int,
+                        stride: int) -> list[int]:
+    """Return 256 counts for the active bytes in a borrowed Gray8 plane."""
+    counts: list[int] = []
+    counts.resize(256)
+    histogram_u8_packed_into(source, source_length, width, height, stride, counts)
+    return counts

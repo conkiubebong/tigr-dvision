@@ -11,6 +11,7 @@ Paths are relative to the repository root.
 | vision/array/_histogram.tg | Exact strided byte histograms and rank queries |
 | vision/array/_difference.tg | Checked byte-array differences and their enclosing rectangle |
 | vision/array/_difference_packed.tg | Same reduction for borrowed native buffers with byte-lane comparisons |
+| vision/array/_histogram_packed.tg | Histogram accumulation for native Gray8 planes and reusable counters |
 | vision/simd.tg | Optional x64 difference reduction using DaoMai's SSE2 row primitive |
 | vision/image/_contrast.tg | Gray8 contrast stretching with nearest-rank bounds |
 | vision/image/_threshold.tg | Fixed and automatic Gray8 cutoffs and managed output |

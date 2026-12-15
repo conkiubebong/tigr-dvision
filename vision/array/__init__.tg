@@ -2,4 +2,5 @@
 from ._difference import DifferenceBounds, difference_bounds_u8
 from ._difference_packed import difference_bounds_u8_packed
 from ._histogram import histogram_rank_u8, histogram_u8
+from ._histogram_packed import histogram_u8_packed, histogram_u8_packed_into
 from ._matrix import MatrixF64, dot_f64, matmul_f64, matrix_f64, transpose_f64

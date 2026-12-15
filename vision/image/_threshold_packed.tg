@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import mem
+from ..array._histogram_packed import _PACKED_ADDRESS_MASK, histogram_u8_packed
 from ._threshold import _histogram_level, _threshold_floor, _threshold_max, _threshold_method, _threshold_mode
-
-
-_ADDRESS_LIMIT: int = 0x7fffffffffffffff
 
 
 def _threshold_span(address: int, length: int, width: int, height: int, stride: int) -> int:
@@ -12,39 +10,15 @@ def _threshold_span(address: int, length: int, width: int, height: int, stride: 
     if height - 1 > (length - width) // stride:
         raise ValueError("packed Gray8 plane storage is too short")
     extent: int = (height - 1) * stride + width
-    if address > _ADDRESS_LIMIT - extent:
+    if address > _PACKED_ADDRESS_MASK - extent:
         raise ValueError("invalid packed Gray8 address span")
     return extent
 
 
-def _packed_level(source: int, width: int, height: int, stride: int, level: float, method: int) -> int:
+def _packed_level(source: int, extent: int, width: int, height: int, stride: int, level: float, method: int) -> int:
     if method == 0:
         return _threshold_floor(level)
-    counts: list[int] = []
-    counts.resize(1024)
-    # Separate adjacent samples into four independent histograms.
-    bins: i64 = i64(mem.address_of(counts))
-    whole: int = width & -4
-    src: i64 = i64(source)
-    for y in range(height):
-        address: i64 = src
-        for x in range(0, whole, 4):
-            word: int = mem.read_u32(int(address))
-            bin0: int = int(bins.wrapping_add(i64((word & 255) << 3)))
-            bin1: int = int(bins.wrapping_add(i64(((word >> 8) & 255) * 8 + 2048)))
-            bin2: int = int(bins.wrapping_add(i64(((word >> 16) & 255) * 8 + 4096)))
-            bin3: int = int(bins.wrapping_add(i64((word >> 24) * 8 + 6144)))
-            mem.write_u64(bin0, int(i64(mem.read_u64(bin0)).wrapping_add(i64(1))))
-            mem.write_u64(bin1, int(i64(mem.read_u64(bin1)).wrapping_add(i64(1))))
-            mem.write_u64(bin2, int(i64(mem.read_u64(bin2)).wrapping_add(i64(1))))
-            mem.write_u64(bin3, int(i64(mem.read_u64(bin3)).wrapping_add(i64(1))))
-            address = address.wrapping_add(i64(4))
-        for x in range(whole, width):
-            counts[mem.read_u8(int(address))] += 1
-            address = address.wrapping_add(i64(1))
-        src = src.wrapping_add(i64(stride))
-    for i in range(256):
-        counts[i] += counts[i + 256] + counts[i + 512] + counts[i + 768]
+    counts: list[int] = histogram_u8_packed(source, extent, width, height, stride)
     return _histogram_level(counts, width * height, method)
 
 
@@ -55,27 +29,29 @@ def threshold_gray8_packed_into(source: int, source_length: int, out: int, out_l
 
     The caller owns both allocations. They may be disjoint or have the same address and stride.
     """
-    source_span: int = _threshold_span(source, source_length, width, height, stride)
-    out_span: int = _threshold_span(out, out_length, width, height, out_stride)
-    if source != out or stride != out_stride:
-        if source < out + out_span and out < source + source_span:
+    source_address: int = source & _PACKED_ADDRESS_MASK
+    out_address: int = out & _PACKED_ADDRESS_MASK
+    source_span: int = _threshold_span(source_address, source_length, width, height, stride)
+    out_span: int = _threshold_span(out_address, out_length, width, height, out_stride)
+    if source_address != out_address or stride != out_stride:
+        if source_address < out_address + out_span and out_address < source_address + source_span:
             raise ValueError("overlapping packed Gray8 threshold planes")
     operation: int = _threshold_mode(mode)
     maximum: int = _threshold_max(max_value)
-    cutoff: int = _packed_level(source, width, height, stride, level, _threshold_method(method))
+    cutoff: int = _packed_level(source, source_span, width, height, stride, level, _threshold_method(method))
+    native_cutoff: int = min(255, cutoff)
+    if cutoff < 0:
+        # At cutoff 255, inverse binary fills, truncate copies, and binary clears.
+        if operation == 3 and source_address == out_address:
+            return cutoff
+        native_cutoff = 255
+        operation = 1 if operation == 0 else (2 if operation == 3 else 0)
     packed: bool = stride == width and out_stride == width
     rows: int = 1 if packed else height
     count: int = source_span if packed else width
     for y in range(rows):
-        src: int = source + y * stride
-        dst: int = out + y * out_stride
-        if cutoff < 0:
-            # Every byte is above a negative cutoff. Truncate saturates at zero.
-            if operation == 3:
-                if src != dst:
-                    mem.copy(dst, src, count)
-            else:
-                mem.fill(dst, maximum if operation == 0 else 0, count)
-        elif mem.threshold_u8_span(dst, src, count, min(255, cutoff), operation, maximum) != 0:
+        src: int = int(i64(source).wrapping_add(i64(y * stride)))
+        dst: int = int(i64(out).wrapping_add(i64(y * out_stride)))
+        if mem.threshold_u8_span(dst, src, count, native_cutoff, operation, maximum) != 0:
             raise ValueError("invalid native Gray8 threshold span")
     return cutoff

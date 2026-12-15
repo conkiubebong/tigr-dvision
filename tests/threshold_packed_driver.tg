@@ -11,11 +11,16 @@ def _exercise_packed() -> None:
     height: int = 2
     stride: int = 269
     capacity: int = height * stride
-    src_owner: int = mem.alloc(capacity + 1)
-    dst_owner: int = mem.alloc(capacity + 3)
+    src_buffer: list[int] = []
+    src_buffer.resize((capacity + 8) // 8)
+    dst_buffer: list[int] = []
+    dst_buffer.resize((capacity + 10) // 8)
+    src_owner: int = mem.address_of(src_buffer)
+    dst_owner: int = mem.address_of(dst_buffer)
     src: int = src_owner + 1
     dst: int = dst_owner + 3
-    mem.fill(dst_owner, 239, capacity + 3)
+    for i in range(capacity + 3):
+        mem.write_u8(dst_owner + i, 239)
     for i in range(capacity):
         mem.write_u8(src + i, i & 255)
     modes: list[str] = ["binary", "binary_inverse", "truncate", "to_zero", "to_zero_inverse"]
@@ -57,8 +62,7 @@ def _exercise_packed() -> None:
     except ValueError:
         rejected += 1
     assert rejected == 3
-    mem.free(dst_owner)
-    mem.free(src_owner)
+    assert len(src_buffer) > 0 and len(dst_buffer) > 0
     print("PASS packed Gray8 threshold exhaustively across all 256 byte values")
 
 
@@ -77,15 +81,20 @@ def _compare(args: list[str], at: int) -> None:
     result: Gray8Threshold = threshold_gray8(data, width, height, stride, input_level, mode, maximum, method)
     if method != "fixed":
         assert result.level == threshold_level_gray8(data, width, height, stride, method)
-    source_owner: int = mem.alloc(len(raw) + 1)
+    src_buffer: list[int] = []
+    src_buffer.resize((len(raw) + 8) // 8)
+    source_owner: int = mem.address_of(src_buffer)
     out_stride: int = width + 3
     out_size: int = out_stride * height
-    out_owner: int = mem.alloc(out_size + 3)
+    out_buffer: list[int] = []
+    out_buffer.resize((out_size + 10) // 8)
+    out_owner: int = mem.address_of(out_buffer)
     src: int = source_owner + 1
     dst: int = out_owner + 3
     for i in range(len(raw)):
         mem.write_u8(src + i, raw[i])
-    mem.fill(out_owner, 236, out_size + 3)
+    for i in range(out_size + 3):
+        mem.write_u8(out_owner + i, 236)
     assert result.level == threshold_gray8_packed_into(src, len(raw), dst, out_size, width, height,
                                                       stride, out_stride, input_level, mode, maximum, method)
     assert result.level == threshold_gray8_packed_into(src, len(raw), src, len(raw), width, height,
@@ -103,14 +112,17 @@ def _compare(args: list[str], at: int) -> None:
             assert mem.read_u8(dst + y * out_stride + x) == 236
         for x in range(width, stride):
             assert mem.read_u8(src + y * stride + x) == raw[y * stride + x]
-    mem.free(out_owner)
-    mem.free(source_owner)
+    assert len(src_buffer) > 0 and len(out_buffer) > 0
 
 
 def _packed_memory(repetitions: int) -> None:
-    data: int = mem.alloc(135)
-    output: int = mem.alloc(136)
-    mem.fill(output, 241, 136)
+    data_buffer: list[int] = []
+    data_buffer.resize(17)
+    output_buffer: list[int] = []
+    output_buffer.resize(17)
+    data: int = mem.address_of(data_buffer)
+    output: int = mem.address_of(output_buffer)
+    mem.write_u8(output + 135, 241)
     for i in range(135):
         mem.write_u8(data + i, (i * 17) & 255)
     for i in range(repetitions):
@@ -120,8 +132,7 @@ def _packed_memory(repetitions: int) -> None:
         threshold_gray8_packed_into(data, 135, output, 136, 13, 9, 15, 15, method="triangle")
         threshold_gray8_packed_into(data, 135, output, 136, 13, 9, 15, 15, method="kapur")
         assert mem.read_u8(output + 135) == 241
-    mem.free(output)
-    mem.free(data)
+    assert len(data_buffer) == 17 and len(output_buffer) == 17
     print(repetitions)
 
 

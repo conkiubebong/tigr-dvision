@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+from dvision import histogram_u8, histogram_u8_packed, histogram_u8_packed_into
+
+
+def verify(width: int, height: int, stride: int, misalignment: int) -> None:
+    raw: list[int] = []
+    raw.resize((height * stride + misalignment + 7) // 8)
+    source: int = mem.address_of(raw) + misalignment
+    full: bytearray = bytearray(height * stride)
+    for y in range(height):
+        for x in range(stride):
+            i: int = y * stride + x
+            sample: int = (x * 17 + y * 41) & 255 if x < width else 253
+            full[i] = u8(sample)
+            mem.write_u8(source + i, sample)
+    expected: list[int] = histogram_u8(full, width, height, stride)
+    extent: int = (height - 1) * stride + width
+    counts: list[int] = histogram_u8_packed(source, extent, width, height, stride)
+    reused: list[int] = []
+    reused.resize(258)
+    reused[256] = 715
+    reused[257] = 819
+    for i in range(256):
+        reused[i] = 47
+    histogram_u8_packed_into(source, extent, width, height, stride, reused)
+    for i in range(256):
+        assert counts[i] == expected[i] and reused[i] == expected[i]
+    assert reused[256] == 715 and reused[257] == 819
+    for i in range(len(full)):
+        assert mem.read_u8(source + i) == int(full[i])
+    assert len(raw) > 0
+
+
+def invalid() -> None:
+    counts: list[int] = []
+    counts.resize(257)
+    counts[0] = 93
+    counts[256] = 102
+    address: int = mem.address_of(counts)
+    rejected: int = 0
+    try:
+        histogram_u8_packed_into(address, 256, 16, 16, 16, counts)
+    except ValueError:
+        rejected += 1
+    try:
+        histogram_u8_packed_into(address + 2048, 7, 8, 1, 8, counts)
+    except ValueError:
+        rejected += 1
+    try:
+        histogram_u8_packed_into(0, 8, 8, 1, 8, counts)
+    except ValueError:
+        rejected += 1
+    try:
+        histogram_u8_packed_into(0, 8, 8, 0, 7, counts)
+    except ValueError:
+        rejected += 1
+    assert rejected == 4 and counts[0] == 93 and counts[256] == 102
+    histogram_u8_packed_into(0, 0, 0, 2, 8, counts)
+    for i in range(256):
+        assert counts[i] == 0
+    assert counts[256] == 102
+    counts[0] = 25
+    histogram_u8_packed_into(0, 0, 8, 0, 8, counts)
+    for i in range(256):
+        assert counts[i] == 0
+
+
+def main(args: list[str]) -> None:
+    if len(args) < 4:
+        verify(1, 4, 7, 7)
+        verify(259, 7, 277, 3)
+        verify(317, 5, 317, 1)
+        verify(385, 171, 385, 5)
+        invalid()
+        print("PASS packed Gray8 histogram shape, padding, accumulation and reusable output")
+        return
+    at: int = len(args) - 4
+    samples: list[int] = fs.read_bytes(args[at])
+    raw: list[int] = []
+    raw.resize((len(samples) + 10) // 8)
+    source: int = mem.address_of(raw) + 3
+    for i in range(len(samples)):
+        mem.write_u8(source + i, samples[i])
+    counts: list[int] = histogram_u8_packed(source, len(samples), int(args[at + 1]), int(args[at + 2]), int(args[at + 3]))
+    for value in counts:
+        print(value)
+    assert len(raw) > 0
+
+
+main(sys.argv)
