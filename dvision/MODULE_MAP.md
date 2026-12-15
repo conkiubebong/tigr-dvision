@@ -1,4 +1,4 @@
-# Tigr-DaoMaiVison module map
+# TigrDaoMaiVison module map
 
 Paths are relative to the repository root.
 
@@ -34,5 +34,5 @@ Paths are relative to the repository root.
 | vision/io/_codecs/ | Decoder sources with pinned provenance and license notices |
 | tests/ | Native drivers and exact NumPy, OpenCV and exhaustive scalar comparisons |
 
-The image contrast kernel uses the array histogram and rank query. Tigr-DaoMaiVison
+The image contrast kernel uses the array histogram and rank query. TigrDaoMaiVison
 has no external Tigr module dependencies.

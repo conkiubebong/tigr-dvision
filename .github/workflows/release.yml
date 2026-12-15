@@ -43,7 +43,7 @@ jobs:
           Push-Location tigr
           try {
             $paths = @('compiler', 'compiler/native', 'compiler/pipeline', 'compiler/interp', 'compiler/rt', 'compiler/wasm',
-                       'vendor/tigr-pe', 'vendor/tigr-bytesutil', 'vendor/tigr-sha256') |
+                       'vendor/tigr_pe', 'vendor/tigr_bytesutil', 'vendor/tigr_sha256') |
               ForEach-Object { '--path'; $_ }
             & "$homeDir/daomai.exe" build cli/daomai.tg @paths --release -o $compiler
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -53,7 +53,7 @@ jobs:
 
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
           $null = New-Item -ItemType Directory -Path $bundle
-          $archive = Join-Path $bundle 'tigr-dvision-source.zip'
+          $archive = Join-Path $bundle 'tigr_dvision-source.zip'
           $packer = Join-Path $PWD 'tigr/module/ci/pack-module.ps1'
           $packOptions = @{ Repo = $PWD.Path; Rev = 'HEAD'; Out = $archive }
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $packOptions.Tag = $env:GITHUB_REF_NAME }

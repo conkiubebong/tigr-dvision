@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# Main import of tigr-dvision: the portable array and image API of `vision`.
+# Main import of tigr_dvision: the portable array and image API of `vision`.
 # The optional codecs (vision.io) and the x64 entry points (vision.simd) stay separate imports.
 from vision import DifferenceBounds, difference_bounds_u8, difference_bounds_u8_packed
 from vision import MatrixF64, dot_f64, histogram_rank_u8, histogram_u8, matmul_f64, matrix_f64, transpose_f64

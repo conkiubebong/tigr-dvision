@@ -1,4 +1,4 @@
-# Tigr-DaoMaiVison
+# TigrDaoMaiVison
 
 Numerical arrays and computer vision for Tigr: float64 matrices, histograms, frame differences, Gray8 contrast, morphology, distance transforms, connected components, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr_dvision`; it has no external Tigr module dependencies.
 
@@ -32,4 +32,4 @@ Build and run it as described in the [quick start](dvision/docs/quick-start.md).
 | `vision.simd` | x64-only entry points | [Platforms](dvision/docs/platforms.md) |
 | `dvision` | `vision.array` and `vision.image` functions under the module name (from the next release) | [Quick start](dvision/docs/quick-start.md) |
 
-Full index: [dvision/docs/README.md](dvision/docs/README.md). Licence: [MIT](dvision/LICENSE-MIT) or [Apache-2.0](dvision/LICENSE-APACHE), at your option. See [project naming](dvision/TRADEMARKS.md) for use of the Tigr-DaoMaiVison name.
+Full index: [dvision/docs/README.md](dvision/docs/README.md). Licence: [MIT](dvision/LICENSE-MIT) or [Apache-2.0](dvision/LICENSE-APACHE), at your option. See [project naming](dvision/TRADEMARKS.md) for use of the TigrDaoMaiVison name.

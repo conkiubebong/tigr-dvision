@@ -8,7 +8,7 @@ Run this from your project directory:
 daomai install tigr_dvision
 ```
 
-To pin a release, append its version, for example `daomai install tigr-dvision-0.1.2`.
+To pin a release, append its version, for example `daomai install tigr_dvision-0.2.0`.
 You can also unpack the source ZIP into `modules/` so the project contains
 `modules/vision/__init__.tg`.
 

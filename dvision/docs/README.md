@@ -1,4 +1,4 @@
-# Tigr-DaoMaiVison documentation
+# TigrDaoMaiVison documentation
 
 - [Quick start](quick-start.md): install, build and the import names
 - [Arrays](arrays.md): float64 matrices and byte histograms

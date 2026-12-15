@@ -1,7 +1,7 @@
 # Codec source snapshots
 
 The independent Tigr decoders are drawn from the integration at
-[tigr-dmiv c204780](https://github.com/conkiubebong/tigr-dmiv/tree/c204780c4d94250025bf4e36d4e7a10f9b724e9c/dmiv/_vendor).
+[tigr_dmiv c204780](https://github.com/conkiubebong/tigr_dmiv/tree/c204780c4d94250025bf4e36d4e7a10f9b724e9c/dmiv/_vendor).
 This directory contains the decoder files and their dependency closure.
 
 | Decoder | Upstream codec revision |
@@ -23,4 +23,4 @@ computes the exact predictor with integer comparisons at the trisection points.
 
 DVision groups DEFLATE scratch tables in fields the current
 DaoMai compiler can release at the end of each decode. Decoder package initializers omit
-encoder exports. [Pinned PNG dependencies](https://github.com/conkiubebong/tigr-dmiv/blob/c204780c4d94250025bf4e36d4e7a10f9b724e9c/dmiv/_vendor/png/README.md)
+encoder exports. [Pinned PNG dependencies](https://github.com/conkiubebong/tigr_dmiv/blob/c204780c4d94250025bf4e36d4e7a10f9b724e9c/dmiv/_vendor/png/README.md)

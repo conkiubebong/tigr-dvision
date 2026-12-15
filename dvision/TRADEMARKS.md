@@ -1,6 +1,6 @@
 # Project name
 
-**Tigr-DaoMaiVison** identifies the project and its official builds. Use the
+**TigrDaoMaiVison** identifies the project and its official builds. Use the
 name when referring to the project. Identify modified distributions so readers
 can distinguish them from an official build.
 
