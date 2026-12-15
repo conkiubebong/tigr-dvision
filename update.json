@@ -1,6 +1,10 @@
 {
   "name": "tigr_dvision",
   "description": "TigrDaoMaiVison provides image codecs, Gray8 transforms, morphology, component statistics, template matching, correlation and matrix helpers.",
+  "summary": "Computer vision and arrays: Gray8 contrast, morphology, distance transforms, connected components, template matching, correlation and matrices.",
+  "domain": "vision",
+  "use_when": "Run Gray8 image analysis such as morphology or template matching; for plain numeric arrays use tigr_darray.",
+  "keywords": ["computer vision", "opencv", "morphology", "connected components", "template matching", "gray8", "histogram", "image processing"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {
