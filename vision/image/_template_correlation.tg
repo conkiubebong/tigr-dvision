@@ -99,7 +99,7 @@ def _bounded_dot(image: bytearray, start: int, stride: int, needle: bytearray, t
             dot += value * int(needle[b + x])
             prefix += value
             squares += value * value
-        if (y & 3) == 3 and y + 1 < t.height:
+        if y + 1 < t.height:
             weight: float = float((y + 1) * t.width)
             centered: float = float(dot) - mean * float(t.prefix_sum[y]) - t_mean * float(prefix) + weight * mean * t_mean
             gap: float = needed - centered
@@ -133,6 +133,67 @@ def _score(image: bytearray, at: int, stride: int, needle: bytearray, t: _CorrTe
     return max(-1.0, value)
 
 
+def _shrink4(plane: bytearray, width: int, height: int, stride: int) -> bytearray:
+    out_width: int = width // 4
+    out_height: int = height // 4
+    out: bytearray = bytearray(out_width * out_height)
+    for y in range(out_height):
+        for x in range(out_width):
+            total: int = 8
+            for dy in range(4):
+                at: int = (y * 4 + dy) * stride + x * 4
+                total += int(plane[at]) + int(plane[at + 1]) + int(plane[at + 2]) + int(plane[at + 3])
+            out[y * out_width + x] = u8(total >> 4)
+    return out
+
+
+def _window_score(image: bytearray, at: int, stride: int, needle: bytearray, t: _CorrTemplate) -> float:
+    total: int = 0
+    squares: int = 0
+    for y in range(t.height):
+        a: int = at + y * stride
+        for x in range(t.width):
+            value: int = int(image[a + x])
+            total += value
+            squares += value * value
+    return _score(image, at, stride, needle, t, total, squares, -1.0)
+
+
+def _incumbent(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
+               t: _CorrTemplate) -> float:
+    # A coarse search on a quarter-size copy proposes a position and the full
+    # resolution neighbourhood scores it exactly. Any score reached this way
+    # is a valid lower bound on the best score, so it only raises the
+    # starting limit of the exhaustive scan.
+    cw: int = width // 4
+    ch: int = height // 4
+    nw: int = t.width // 4
+    nh: int = t.height // 4
+    if nw < 4 or nh < 4:
+        return -2.0
+    coarse: bytearray = _shrink4(image, width, height, stride)
+    small: bytearray = _shrink4(needle, t.width, t.height, t.stride)
+    ct: _CorrTemplate = _CorrTemplate(small, nw, nh, nw)
+    if ct.energy == 0.0:
+        return -2.0
+    found: _MatchBuffer = _correlate(coarse, cw, ch, cw, small, ct, 0.0, False)
+    if len(found.offsets) == 0:
+        return -2.0
+    peak: int = found.offsets[0]
+    px: int = (peak % cw) * 4
+    py: int = (peak // cw) * 4
+    best: float = -2.0
+    for dy in range(-4, 5):
+        for dx in range(-4, 5):
+            x: int = px + dx
+            y: int = py + dy
+            if x >= 0 and y >= 0 and x <= width - t.width and y <= height - t.height:
+                value: float = _window_score(image, y * stride + x, stride, needle, t)
+                if value > best:
+                    best = value
+    return best
+
+
 def _correlate(image: bytearray, width: int, height: int, stride: int, needle: bytearray,
                t: _CorrTemplate, threshold: float, find_all: bool) -> _MatchBuffer:
     result: _MatchBuffer = _MatchBuffer()
@@ -142,6 +203,10 @@ def _correlate(image: bytearray, width: int, height: int, stride: int, needle: b
     best_score: float = -2.0
     best_offset: int = -1
     limit: float = threshold
+    if not find_all and t.count >= 1024 and (last_x + 1) * (last_y + 1) >= 65536:
+        start: float = _incumbent(image, width, height, stride, needle, t)
+        if start >= threshold and start >= 0.5:
+            limit = start - 0.000000001
     for y in range(last_y + 1):
         total: int = 0
         squared: int = 0
