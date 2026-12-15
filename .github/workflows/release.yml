@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TIGR_REVISION: c791860144c0c83062117c0988ad66ae15a694ad
+  TIGR_REVISION: f83980cf077ebbef3aa3282614cab1b2c553985f
 
 jobs:
   build:
@@ -34,22 +34,23 @@ jobs:
           $homeDir = Join-Path $env:RUNNER_TEMP 'seed'
           $compiler = Join-Path $env:RUNNER_TEMP 'daomai.exe'
           $stdlib = Join-Path $PWD 'tigr/compiler'
-          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.6'
-          Invoke-WebRequest "$release/tigr-v0.2.6-windows-x64-embeddable.zip" -OutFile $seed
-          if ((Get-FileHash $seed).Hash -ne '3E32AD4D0FCFCA656C54D8E59F46B002123B08996F47D5FCB31509AE3ECC5439') {
+          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.12'
+          Invoke-WebRequest "$release/tigr-v0.2.12-windows-x64-embeddable.zip" -OutFile $seed
+          if ((Get-FileHash $seed).Hash -ne 'C3BBEF70C930314A986007E480C0C0C21981E488D8B96DF05B14B426358BAECC') {
             throw 'DaoMai seed checksum mismatch'
           }
           Expand-Archive $seed $homeDir
           Push-Location tigr
           try {
             $paths = @('compiler', 'compiler/native', 'compiler/pipeline', 'compiler/interp', 'compiler/rt', 'compiler/wasm',
-                       'vendor/tigr-pe', 'vendor/tigr-bytesutil', 'vendor/tigr-sha256') |
+                       'vendor/tigr_pe', 'vendor/tigr_bytesutil', 'vendor/tigr_sha256', 'vendor/tigr_checksums') |
               ForEach-Object { '--path'; $_ }
             & "$homeDir/daomai.exe" build cli/daomai.tg @paths --release -o $compiler
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
           }
+          Write-Host "DaoMai revision $env:TIGR_REVISION SHA-256 $((Get-FileHash $compiler).Hash)"
 
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
           $null = New-Item -ItemType Directory -Path $bundle
@@ -165,4 +166,4 @@ jobs:
       contents: write
     uses: conkiubebong/Tigr/.github/workflows/module-release.yml@9e008b97c989b472852cf2f4f4f741457bd116af
     with:
-      daomai-release: v0.2.6
+      daomai-release: v0.2.12
