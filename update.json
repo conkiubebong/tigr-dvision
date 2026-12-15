@@ -1,7 +1,8 @@
 {
-  "name": "tigr-dvision",
+  "name": "tigr_dvision",
   "description": "Tigr-DaoMaiVison provides image codecs, Gray8 transforms, morphology, component statistics, template matching, correlation and matrix helpers.",
   "imports": [
+    "dvision",
     "vision"
   ],
   "verified_targets": [

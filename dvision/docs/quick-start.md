@@ -5,7 +5,7 @@
 Run this from your project directory:
 
 ```sh
-daomai install tigr-dvision
+daomai install tigr_dvision
 ```
 
 To pin a release, append its version, for example `daomai install tigr-dvision-0.1.2`.

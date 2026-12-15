@@ -1,11 +1,11 @@
 # Tigr-DaoMaiVison
 
-Numerical arrays and computer vision for Tigr: float64 matrices, histograms, frame differences, Gray8 contrast, morphology, distance transforms, connected components, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr-dvision`; it has no external Tigr module dependencies.
+Numerical arrays and computer vision for Tigr: float64 matrices, histograms, frame differences, Gray8 contrast, morphology, distance transforms, connected components, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr_dvision`; it has no external Tigr module dependencies.
 
 ## Install
 
 ```sh
-daomai install tigr-dvision
+daomai install tigr_dvision
 ```
 
 ## Quick start

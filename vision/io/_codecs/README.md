@@ -6,11 +6,11 @@ This directory contains the decoder files and their dependency closure.
 
 | Decoder | Upstream codec revision |
 | --- | --- |
-| PNG | [Tigr Image 928d3c9](https://github.com/conkiubebong/tigr-image/tree/928d3c9f49e202fe22e2ce60c16c799d9d2e9c73) |
-| BMP | [Tigr Image 8882b51](https://github.com/conkiubebong/tigr-image/tree/8882b516b9b3e76871cf133851ea3469f5e4f54a/image/bmp) |
-| GIF | [Tigr Image 70d2dff](https://github.com/conkiubebong/tigr-image/tree/70d2dff69cc7d22e4728d620082ef3e9aad9b0f1/image/gif) |
-| TIFF | [Tigr Image 0402158](https://github.com/conkiubebong/tigr-image/tree/0402158692fcdbfd3dc5f02a3de6e4ac5b3aff49/image/tiff) |
-| JPEG | [Tigr JPEG e5c6a2f](https://github.com/conkiubebong/tigr-jpeg/tree/e5c6a2f3552a68f4aafb8bc5aa04309a852d8465) |
+| PNG | [Tigr Image 928d3c9](https://github.com/conkiubebong/tigr_image/tree/928d3c9f49e202fe22e2ce60c16c799d9d2e9c73) |
+| BMP | [Tigr Image 8882b51](https://github.com/conkiubebong/tigr_image/tree/8882b516b9b3e76871cf133851ea3469f5e4f54a/image/bmp) |
+| GIF | [Tigr Image 70d2dff](https://github.com/conkiubebong/tigr_image/tree/70d2dff69cc7d22e4728d620082ef3e9aad9b0f1/image/gif) |
+| TIFF | [Tigr Image 0402158](https://github.com/conkiubebong/tigr_image/tree/0402158692fcdbfd3dc5f02a3de6e4ac5b3aff49/image/tiff) |
+| JPEG | [Tigr JPEG e5c6a2f](https://github.com/conkiubebong/tigr_jpeg/tree/e5c6a2f3552a68f4aafb8bc5aa04309a852d8465) |
 
 The DEFLATE, checksum and hex dependencies use the same pinned sources
 as the DMIV integration. The license directory includes their original
