@@ -1,0 +1,367 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import mem
+from ._shape import _PACKED_ADDRESS_MASK, _packed_gray8_span, _plane_row_bytes
+
+
+class CannyWorkspace:
+    """Scratch buffers for sequential Gray8 Canny calls."""
+
+    _peaks: list[int]
+    _horizontal: list[int]
+    _states: list[int]
+    _source: list[int]
+    _frontier: list[int]
+
+    def __init__(self) -> None:
+        self._peaks = []
+        self._horizontal = []
+        self._states = []
+        self._source = []
+        self._frontier = []
+
+
+def _canny_cutoff(value: float, aperture: int, l2_gradient: bool) -> int:
+    if not (-2147483648.0 <= value and value <= 2147483647.0):
+        raise ValueError("Canny thresholds must be finite signed 32-bit values")
+    if aperture == 7:
+        value = value / 16.0
+    if l2_gradient and value > 0.0:
+        value = min(value, 32767.0)
+        value = value * value
+    whole: int = int(value)
+    return whole - int(float(whole) > value)
+
+
+def _canny_sample(dx: int, dy: int, low: int, l2_gradient: bool) -> int:
+    ax: int = abs(dx)
+    ay: int = abs(dy)
+    strength: int = ax + ay
+    if l2_gradient:
+        strength = ax * ax + ay * ay
+    if strength <= low:
+        return 0
+
+    # Quantize the gradient into four axes using the fixed-point tangent of 22.5°.
+    scaled_y: int = ay << 15
+    first: int = ax * 13573
+    direction: int = 0
+    if scaled_y >= first:
+        direction = 1
+        if scaled_y <= first + (ax << 16):
+            direction = 2 + int((dx < 0) != (dy < 0))
+    return (strength << 2) | direction
+
+
+def _canny_row3(source: int, width: int, height: int, stride: int, y: int,
+                peaks: list[int], offset: int, low: int, l2_gradient: bool) -> None:
+    target: int = mem.address_of(peaks) + 8 * offset
+    top: int = source + max(0, y - 1) * stride
+    mid: int = source + y * stride
+    end: int = source + min(height - 1, y + 1) * stride
+    t: int = mem.read_u8(top)
+    b: int = mem.read_u8(end)
+    smooth: int = t + 2 * mem.read_u8(mid) + b
+    delta: int = b - t
+    left_smooth: int = smooth
+    left_delta: int = delta
+    x: int = 0
+    while x < width:
+        # When the complete halo is flat, six consecutive magnitudes are zero.
+        if x > 0 and x <= width - 7 and left_delta == 0 and delta == 0 and left_smooth == smooth:
+            start: int = x - 1
+            word: int = mem.read_u64(top + start)
+            if word == mem.read_u64(mid + start) and word == mem.read_u64(end + start):
+                if word == int(i64(word & 255).wrapping_mul(i64(0x0101010101010101))):
+                    block: int = target + 8 * x
+                    mem.write_i64(block, 0)
+                    mem.write_i64(block + 8, 0)
+                    mem.write_i64(block + 16, 0)
+                    mem.write_i64(block + 24, 0)
+                    mem.write_i64(block + 32, 0)
+                    mem.write_i64(block + 40, 0)
+                    x += 6
+                    continue
+        right: int = min(width - 1, x + 1)
+        t = mem.read_u8(top + right)
+        b = mem.read_u8(end + right)
+        right_smooth: int = t + 2 * mem.read_u8(mid + right) + b
+        right_delta: int = b - t
+        dx: int = right_smooth - left_smooth
+        dy: int = left_delta + 2 * delta + right_delta
+        encoded: int = 0
+        if dx != 0 or dy != 0:
+            encoded = _canny_sample(dx, dy, low, l2_gradient)
+        mem.write_i64(target + 8 * x, encoded)
+        left_smooth = smooth
+        left_delta = delta
+        smooth = right_smooth
+        delta = right_delta
+        x += 1
+
+
+def _canny_horizontal(source: int, width: int, rows: int, aperture: int) -> None:
+    # Each horizontal row stores smooth and derivative responses next to each other.
+    slopes: int = rows + 8 * width
+    for x in range(width):
+        p: int = mem.read_u8(source + x)
+        a: int = mem.read_u8(source + max(0, x - 1))
+        b: int = mem.read_u8(source + min(width - 1, x + 1))
+        c: int = mem.read_u8(source + max(0, x - 2))
+        d: int = mem.read_u8(source + min(width - 1, x + 2))
+        pair1: int = a + b
+        pair2: int = c + d
+        slope1: int = b - a
+        slope2: int = d - c
+        smooth: int = 6 * p + 4 * pair1 + pair2
+        slope: int = 2 * slope1 + slope2
+        if aperture == 7:
+            e: int = mem.read_u8(source + max(0, x - 3))
+            f: int = mem.read_u8(source + min(width - 1, x + 3))
+            smooth = 20 * p + 15 * pair1 + 6 * pair2 + e + f
+            slope = 5 * slope1 + 4 * slope2 + f - e
+        mem.write_i64(rows + 8 * x, smooth)
+        mem.write_i64(slopes + 8 * x, slope)
+
+
+def _canny_round16(value: int) -> int:
+    base: int = value >> 4
+    rest: int = value & 15
+    return base + int(rest > 8 or (rest == 8 and (base & 1) != 0))
+
+
+def _canny_row_wide(source: int, width: int, height: int, stride: int, y: int,
+                    peaks: list[int], offset: int, low: int, l2_gradient: bool,
+                    rows: list[int], aperture: int) -> None:
+    # The ring holds horizontally filtered rows. Advancing the Sobel window replaces one slot.
+    radius: int = aperture // 2
+    row_size: int = 16 * width
+    address: int = mem.address_of(rows)
+    if y == 0:
+        for slot in range(aperture - 1):
+            base: int = min(height - 1, max(0, slot - radius)) * stride
+            _canny_horizontal(source + base, width, address + slot * row_size, aperture)
+    last: int = (y + aperture - 1) % aperture * row_size
+    _canny_horizontal(source + min(height - 1, y + radius) * stride, width, address + last, aperture)
+    center: int = (y + radius) % aperture
+    middle: int = address + center * row_size + 8 * width
+    upper1: int = address + (center + aperture - 1) % aperture * row_size
+    lower1: int = address + (center + 1) % aperture * row_size
+    upper2: int = address + (center + aperture - 2) % aperture * row_size
+    lower2: int = address + (center + 2) % aperture * row_size
+    upper3: int = address + (center + aperture - 3) % aperture * row_size
+    lower3: int = address + (center + 3) % aperture * row_size
+    plane: int = 8 * width
+    target: int = mem.address_of(peaks) + 8 * offset
+    for x in range(width):
+        i: int = 8 * x
+        slope: int = mem.read_i64(middle + i)
+        slopes1: int = mem.read_i64(upper1 + plane + i) + mem.read_i64(lower1 + plane + i)
+        slopes2: int = mem.read_i64(upper2 + plane + i) + mem.read_i64(lower2 + plane + i)
+        delta1: int = mem.read_i64(lower1 + i) - mem.read_i64(upper1 + i)
+        delta2: int = mem.read_i64(lower2 + i) - mem.read_i64(upper2 + i)
+        dx: int = 6 * slope + 4 * slopes1 + slopes2
+        dy: int = 2 * delta1 + delta2
+        if aperture == 7:
+            slopes3: int = mem.read_i64(upper3 + plane + i) + mem.read_i64(lower3 + plane + i)
+            delta3: int = mem.read_i64(lower3 + i) - mem.read_i64(upper3 + i)
+            dx = _canny_round16(20 * slope + 15 * slopes1 + 6 * slopes2 + slopes3)
+            dy = _canny_round16(5 * delta1 + 4 * delta2 + delta3)
+        encoded: int = 0
+        if dx != 0 or dy != 0:
+            encoded = _canny_sample(dx, dy, low, l2_gradient)
+        mem.write_i64(target + i, encoded)
+
+
+def _canny_suppress(peaks: list[int], prior: int, current: int, following: int,
+                    dest: int, width: int, low: int, high: int) -> None:
+    data: int = mem.address_of(peaks)
+    x: int = 0
+    while x < width:
+        at: int = current + x
+        encoded: int = mem.read_i64(data + 8 * at)
+        if encoded == 0 and x <= width - 4:
+            if (mem.read_i64(data + 8 * at + 8) | mem.read_i64(data + 8 * at + 16)
+                | mem.read_i64(data + 8 * at + 24)) == 0:
+                mem.write_u32(dest + x, 0)
+                x += 4
+                continue
+        strength: int = encoded >> 2
+        state: int = 0
+        if strength > low:
+            axis: int = encoded & 3
+            before: int = at - 1
+            after: int = at + 1
+            if axis != 0:
+                shift: int = 0
+                if axis == 2:
+                    shift = -1
+                elif axis == 3:
+                    shift = 1
+                before = prior + x + shift
+                after = following + x - shift
+            earlier: int = mem.read_i64(data + 8 * before) >> 2
+            later: int = mem.read_i64(data + 8 * after) >> 2
+            if strength > earlier and (strength > later or (axis < 2 and strength == later)):
+                state = 255 if strength > high else 1
+        mem.write_u8(dest + x, state)
+        x += 1
+
+
+def _canny_link(raw: int, pitch: int, width: int, height: int, frontier: list[int]) -> None:
+    ones: int = 0x0101010101010101
+    for y in range(height):
+        start: int = (y + 1) * pitch + 1
+        x: int = 0
+        while x < width:
+            weak: int = start + x
+            if x <= width - 8:
+                word: int = mem.read_u64(raw + weak)
+                if (word & ~(word >> 7) & ones) == 0:
+                    x += 8
+                    continue
+            x += 1
+            if mem.read_u8(raw + weak) != 1:
+                continue
+            if (mem.read_u8(raw + weak - pitch - 1) != 255 and mem.read_u8(raw + weak - pitch) != 255
+                and mem.read_u8(raw + weak - pitch + 1) != 255 and mem.read_u8(raw + weak - 1) != 255
+                and mem.read_u8(raw + weak + 1) != 255 and mem.read_u8(raw + weak + pitch - 1) != 255
+                and mem.read_u8(raw + weak + pitch) != 255 and mem.read_u8(raw + weak + pitch + 1) != 255):
+                continue
+            count: int = 1
+            if len(frontier) == 0:
+                frontier.append(weak)
+            else:
+                frontier[0] = weak
+            mem.write_u8(raw + weak, 255)
+            while count > 0:
+                count -= 1
+                at: int = frontier[count]
+                for line in range(at - pitch, at + pitch + 1, pitch):
+                    for neighbor in range(line - 1, line + 2):
+                        if mem.read_u8(raw + neighbor) == 1:
+                            mem.write_u8(raw + neighbor, 255)
+                            if count == len(frontier):
+                                frontier.append(neighbor)
+                            else:
+                                frontier[count] = neighbor
+                            count += 1
+
+
+def _canny_compute(source: int, width: int, height: int, stride: int, low: int, high: int,
+                   workspace: CannyWorkspace, aperture: int, l2_gradient: bool) -> int:
+    pitch: int = width + 2
+    peaks: list[int] = workspace._peaks
+    peaks.resize(3 * pitch)
+    states: list[int] = workspace._states
+    states.resize(((height + 2) * pitch + 7) // 8)
+    raw: int = mem.address_of(states)
+    for col in range(pitch):
+        peaks[col] = 0
+        mem.write_u8(raw + col, 0)
+        mem.write_u8(raw + (height + 1) * pitch + col, 0)
+    peaks[pitch] = 0
+    peaks[2 * pitch - 1] = 0
+    peaks[2 * pitch] = 0
+    peaks[3 * pitch - 1] = 0
+
+    horizontal: list[int] = workspace._horizontal
+    if aperture != 3:
+        horizontal.resize(2 * aperture * width)
+
+    prior: int = 2 * pitch + 1
+    current: int = 1
+    following: int = pitch + 1
+    for y in range(height + 1):
+        if y == height:
+            for x in range(width):
+                peaks[following + x] = 0
+        elif aperture == 3:
+            _canny_row3(source, width, height, stride, y, peaks, following, low, l2_gradient)
+        else:
+            _canny_row_wide(source, width, height, stride, y, peaks, following, low, l2_gradient,
+                            horizontal, aperture)
+        if y > 0:
+            row: int = y * pitch
+            mem.write_u8(raw + row, 0)
+            mem.write_u8(raw + row + pitch - 1, 0)
+            _canny_suppress(peaks, prior, current, following, raw + row + 1, width, low, high)
+        old: int = prior
+        prior = current
+        current = following
+        following = old
+
+    if high > low:
+        _canny_link(raw, pitch, width, height, workspace._frontier)
+    return raw
+
+
+def _canny_aperture(aperture: int) -> None:
+    if aperture != 3 and aperture != 5 and aperture != 7:
+        raise ValueError("Canny aperture must be 3, 5 or 7")
+
+
+def canny_gray8_packed_into(source: int, source_length: int, out: int, out_length: int,
+                           width: int, height: int, stride: int, out_stride: int,
+                           threshold1: float, threshold2: float, workspace: CannyWorkspace,
+                           aperture: int = 3, l2_gradient: bool = False) -> None:
+    """Write Canny edges between borrowed, byte-packed Gray8 planes."""
+    _packed_gray8_span(source & _PACKED_ADDRESS_MASK, source_length, width, height, stride)
+    _packed_gray8_span(out & _PACKED_ADDRESS_MASK, out_length, width, height, out_stride)
+    _canny_aperture(aperture)
+    first: int = _canny_cutoff(threshold1, aperture, l2_gradient)
+    second: int = _canny_cutoff(threshold2, aperture, l2_gradient)
+    low: int = min(first, second)
+    high: int = max(first, second)
+    raw: int = _canny_compute(source, width, height, stride, low, high, workspace, aperture, l2_gradient)
+    pitch: int = width + 2
+    for row in range(height):
+        start: int = raw + (row + 1) * pitch + 1
+        dest: int = out + row * out_stride
+        col: int = 0
+        while col <= width - 8:
+            word: int = mem.read_u64(start + col)
+            # A weak byte is 1, while a confirmed edge has every bit set.
+            mem.write_i64(dest + col, word & ((word >> 1) | -9187201950435737472))
+            col += 8
+        while col < width:
+            mem.write_u8(dest + col, 255 if mem.read_u8(start + col) == 255 else 0)
+            col += 1
+
+
+def canny_gray8_into(data: bytearray, out: bytearray, width: int, height: int, stride: int,
+                     threshold1: float, threshold2: float, workspace: CannyWorkspace,
+                     aperture: int = 3, l2_gradient: bool = False) -> None:
+    """Write a packed 0/255 Canny mask from a strided Gray8 plane."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    if len(out) < width * height:
+        raise ValueError("Canny output storage is too short")
+    _canny_aperture(aperture)
+    first: int = _canny_cutoff(threshold1, aperture, l2_gradient)
+    second: int = _canny_cutoff(threshold2, aperture, l2_gradient)
+    pixels: list[int] = workspace._source
+    pixels.resize((width * height + 7) // 8)
+    source: int = mem.address_of(pixels)
+    for row in range(height):
+        start: int = row * stride
+        dest: int = source + row * width
+        for col in range(width):
+            mem.write_u8(dest + col, int(data[start + col]))
+    raw: int = _canny_compute(source, width, height, width, min(first, second), max(first, second),
+                             workspace, aperture, l2_gradient)
+    pitch: int = width + 2
+    for row_index in range(height):
+        start_row: int = raw + (row_index + 1) * pitch + 1
+        dest_index: int = row_index * width
+        for col_index in range(width):
+            out[dest_index + col_index] = u8(255) if mem.read_u8(start_row + col_index) == 255 else u8(0)
+
+
+def canny_gray8(data: bytearray, width: int, height: int, stride: int,
+                threshold1: float, threshold2: float, aperture: int = 3,
+                l2_gradient: bool = False) -> bytearray:
+    """Return the packed Canny edge mask of a strided Gray8 plane."""
+    _plane_row_bytes(len(data), width, height, stride, 1)
+    out: bytearray = bytearray(width * height)
+    workspace: CannyWorkspace = CannyWorkspace()
+    canny_gray8_into(data, out, width, height, stride, threshold1, threshold2, workspace, aperture, l2_gradient)
+    return out

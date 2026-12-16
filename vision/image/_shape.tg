@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+from ..array._histogram_packed import _PACKED_ADDRESS_MASK
 
 
 def _plane_row_bytes(length: int, width: int, height: int, stride: int, pixel_bytes: int) -> int:
@@ -7,3 +8,14 @@ def _plane_row_bytes(length: int, width: int, height: int, stride: int, pixel_by
     if height > length // stride:
         raise ValueError("image plane storage is too short")
     return width * pixel_bytes
+
+
+def _packed_gray8_span(address: int, length: int, width: int, height: int, stride: int) -> int:
+    if address < 1 or width < 1 or height < 1 or stride < width or length < width:
+        raise ValueError("invalid packed Gray8 plane")
+    if height - 1 > (length - width) // stride:
+        raise ValueError("packed Gray8 plane storage is too short")
+    extent: int = (height - 1) * stride + width
+    if address > _PACKED_ADDRESS_MASK - extent:
+        raise ValueError("invalid packed Gray8 address span")
+    return extent

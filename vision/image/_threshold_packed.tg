@@ -1,18 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import mem
-from ..array._histogram_packed import _PACKED_ADDRESS_MASK, histogram_u8_packed
+from ..array._histogram_packed import histogram_u8_packed
+from ._shape import _PACKED_ADDRESS_MASK, _packed_gray8_span
 from ._threshold import _histogram_level, _threshold_floor, _threshold_max, _threshold_method, _threshold_mode
-
-
-def _threshold_span(address: int, length: int, width: int, height: int, stride: int) -> int:
-    if address < 1 or width < 1 or height < 1 or stride < width or length < width:
-        raise ValueError("invalid packed Gray8 plane")
-    if height - 1 > (length - width) // stride:
-        raise ValueError("packed Gray8 plane storage is too short")
-    extent: int = (height - 1) * stride + width
-    if address > _PACKED_ADDRESS_MASK - extent:
-        raise ValueError("invalid packed Gray8 address span")
-    return extent
 
 
 def _packed_level(source: int, extent: int, width: int, height: int, stride: int, level: float, method: int) -> int:
@@ -31,8 +21,8 @@ def threshold_gray8_packed_into(source: int, source_length: int, out: int, out_l
     """
     source_address: int = source & _PACKED_ADDRESS_MASK
     out_address: int = out & _PACKED_ADDRESS_MASK
-    source_span: int = _threshold_span(source_address, source_length, width, height, stride)
-    out_span: int = _threshold_span(out_address, out_length, width, height, out_stride)
+    source_span: int = _packed_gray8_span(source_address, source_length, width, height, stride)
+    out_span: int = _packed_gray8_span(out_address, out_length, width, height, out_stride)
     if source_address != out_address or stride != out_stride:
         if source_address < out_address + out_span and out_address < source_address + source_span:
             raise ValueError("overlapping packed Gray8 threshold planes")

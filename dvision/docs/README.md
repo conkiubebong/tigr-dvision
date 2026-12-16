@@ -3,7 +3,7 @@
 - [Quick start](quick-start.md): install, build and the import names
 - [Arrays](arrays.md): float64 matrices and byte histograms
 - [Frame differences](differences.md): find what changed between two planes
-- [Filters](filters.md): Gray8 contrast, thresholding, morphology and distance transforms
+- [Filters](filters.md): Gray8 contrast, thresholding, Canny, morphology and distance transforms
 - [Connected components](components.md): region statistics of a mask
 - [Template matching](template-matching.md): absolute difference and normalized correlation
 - [Resize](resize.md): interleaved 8-bit images

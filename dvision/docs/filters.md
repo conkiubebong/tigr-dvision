@@ -150,3 +150,48 @@ See [OpenCV distance transform](https://legacy-docs.opencv.org/4.x/d7/d1b/group_
 and [Euclidean distance transform](https://zesty.cs.uchicago.edu/articles/v008a019/).
 Morphology and distance functions are imported from `vision.image` (or `dvision`),
 not from `vision`.
+
+
+## Gray8 Canny edges
+
+`canny_gray8(data, width, height, stride, threshold1, threshold2, aperture=3,
+l2_gradient=False)` returns a tightly packed Gray8 mask. Edges are 255 and
+the background is zero. The input uses replicated borders for the Sobel
+derivatives. Apertures 3, 5 and 7 are supported. The default gradient norm is
+`abs(dx) + abs(dy)`. Set `l2_gradient=True` to use Euclidean gradient
+strength. The detector uses the smaller threshold for weak edges and keeps
+them only when linked to a strong edge through an eight-connected path.
+Thresholds may be fractional or reversed and must be finite and within the
+signed 32-bit range. Aperture 7 scales both gradients and thresholds by 1/16.
+
+```tigr
+from dvision import CannyWorkspace, canny_gray8_into
+
+image: bytearray = [10, 10, 220, 220, 10, 10, 220, 220]
+mask: bytearray = bytearray(8)
+work: CannyWorkspace = CannyWorkspace()
+canny_gray8_into(image, mask, 4, 2, 4, 40.0, 100.0, work)
+print(int(mask[1]), int(mask[2]))  # 255 0
+```
+
+`canny_gray8_into(data, out, width, height, stride, threshold1, threshold2,
+workspace, aperture=3, l2_gradient=False)` reuses a `CannyWorkspace`. It
+allows a shared source and destination and preserves bytes beyond the packed
+output. The managed input must include all `height` rows of `stride` bytes.
+
+`canny_gray8_packed_into(source, source_length, out, out_length, width, height,
+stride, out_stride, threshold1, threshold2, workspace, aperture=3,
+l2_gradient=False)` takes native addresses and lengths in bytes. It reads
+only the active input pixels and preserves the destination row padding. The
+spans may overlap because all input pixels are read before the destination is
+written. The caller keeps both native allocations valid throughout the call.
+Input and output strides can differ. Only the active bytes of the final row
+need to be present in each native span.
+
+Use a separate workspace for each concurrent call. Invalid dimensions,
+strides, lengths, apertures or thresholds raise `ValueError` before the
+destination is written. This entry point covers Gray8 image input with one CPU
+thread. The OpenCV overloads for multichannel inputs and precomputed gradients
+are separate compatibility work.
+
+[OpenCV 4.12 feature detection reference](https://docs.opencv.org/4.12.0/dd/d1a/group__imgproc__feature.html)

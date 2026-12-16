@@ -49,6 +49,8 @@ try {
             Step "check_$n" { & $Python -B "tests/check_$n.py" $exe }
         }
     }
+    $canny = Build 'tests/canny_driver.tg' 'canny' ($rel + '--mem-debug' + '--mem-stats')
+    Step 'check_canny' { & $Python -B tests/check_canny.py $canny --memory }
     $resize = Build 'tests/resize_driver.tg' 'resize' ($rel + '--mem-stats')
     Step 'check_resize' { & $Python -B tests/check_resize.py $resize --memory }
     foreach ($n in 'resize_packed_driver', 'components_portable', 'difference_portable') {

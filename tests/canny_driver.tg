@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+from dvision import CannyWorkspace, canny_gray8, canny_gray8_into, canny_gray8_packed_into
+
+
+def _errors() -> None:
+    src: bytearray = [0, 0, 0, 0]
+    out: bytearray = [19, 39, 59, 79]
+    short: bytearray = [19, 39, 59]
+    work: CannyWorkspace = CannyWorkspace()
+    caught: int = 0
+    try:
+        canny_gray8_into(src, out, 0, 2, 2, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_into(src, out, 2, 2, 1, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_into(src, out, 2, 3, 2, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_into(src, short, 2, 2, 2, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_into(src, out, 2, 2, 2, 10.0, 20.0, work, 4)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_into(src, out, 2, 2, 2, 2147483648.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    storage: list[int] = [0, 0]
+    buffer: int = mem.address_of(storage)
+    try:
+        canny_gray8_packed_into(0, 4, buffer + 4, 4, 2, 2, 2, 2, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_packed_into(buffer, 4, buffer + 4, 3, 2, 2, 2, 2, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    try:
+        canny_gray8_packed_into(buffer, 4, buffer + 4, 4, 2, 2, 2, 1, 10.0, 20.0, work)
+    except ValueError:
+        caught += 1
+    assert storage[0] == 0 and storage[1] == 0
+    assert caught == 9
+    assert out[0] == u8(19) and out[1] == u8(39) and out[2] == u8(59) and out[3] == u8(79)
+    assert short[0] == u8(19) and short[1] == u8(39) and short[2] == u8(59)
+    print(caught)
+
+
+def _packed(raw: list[int], width: int, height: int, stride: int, low: float, high: float,
+             aperture: int, l2: bool, overlap: bool) -> None:
+    src_offset: int = 3
+    out_offset: int = 7
+    out_stride: int = width + 3
+    out_size: int = height * out_stride
+    length: int = max(src_offset + len(raw), out_offset + out_size)
+    inputs: list[int] = []
+    output: list[int] = []
+    inputs.resize((length + 7) // 8)
+    output.resize((out_offset + out_size + 7) // 8)
+    src: int = mem.address_of(inputs) + src_offset
+    dst: int = mem.address_of(output) + out_offset
+    if overlap:
+        dst = mem.address_of(inputs) + out_offset
+    for i in range(len(raw)):
+        mem.write_u8(src + i, raw[i])
+    saved: list[int] = []
+    for y in range(height):
+        for pad in range(width, out_stride):
+            saved.append(mem.read_u8(dst + y * out_stride + pad))
+    work: CannyWorkspace = CannyWorkspace()
+    # Both spans may end immediately after the last active row.
+    canny_gray8_packed_into(src, (height - 1) * stride + width, dst, out_size - 3,
+                           width, height, stride, out_stride, low, high, work, aperture, l2)
+    checked: int = 0
+    for j in range(height):
+        for x in range(width):
+            print(mem.read_u8(dst + j * out_stride + x))
+        for k in range(width, out_stride):
+            assert mem.read_u8(dst + j * out_stride + k) == saved[checked]
+            checked += 1
+
+
+def _run(args: list[str]) -> None:
+    if args[len(args) - 1] == "errors":
+        _errors()
+        return
+    at: int = len(args) - 9
+    mode: str = args[at]
+    raw: list[int] = fs.read_bytes(args[at + 1])
+    width: int = int(args[at + 2])
+    height: int = int(args[at + 3])
+    stride: int = int(args[at + 4])
+    low: float = float(args[at + 5])
+    high: float = float(args[at + 6])
+    aperture: int = int(args[at + 7])
+    l2: bool = args[at + 8] == "l2"
+    size: int = width * height
+    if mode == "packed" or mode == "overlap":
+        _packed(raw, width, height, stride, low, high, aperture, l2, mode == "overlap")
+        return
+    src: bytearray = bytearray(len(raw))
+    for index in range(len(raw)):
+        src[index] = u8(raw[index])
+
+    if mode == "alloc":
+        result: bytearray = canny_gray8(src, width, height, stride, low, high, aperture, l2)
+        assert len(result) == size
+        for i in range(size):
+            print(int(result[i]))
+        return
+    out: bytearray = bytearray(size + 1)
+    out[size] = u8(117)
+    work: CannyWorkspace = CannyWorkspace()
+    if mode == "stable":
+        small: bytearray = [19, 89, 45, 18, 55, 20]
+        canny_gray8_into(small, out, 2, 3, 2, 10.0, 50.0, work, 7, True)
+    canny_gray8_into(src, out, width, height, stride, low, high, work, aperture, l2)
+    assert out[size] == u8(117)
+    if mode == "repeat":
+        for round in range(1000):
+            canny_gray8_into(src, out, width, height, stride, low, high, work, aperture, l2)
+    if mode == "alias":
+        suffix: int = 0
+        if len(src) > size:
+            suffix = int(src[size])
+        canny_gray8_into(src, src, width, height, stride, low, high, work, aperture, l2)
+        for j in range(size):
+            assert src[j] == out[j]
+        if len(src) > size:
+            assert src[size] == u8(suffix)
+    for k in range(size):
+        print(int(out[k]))
+
+
+_run(sys.argv)

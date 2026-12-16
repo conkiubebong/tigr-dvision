@@ -19,6 +19,7 @@ Paths are relative to the repository root.
 | vision/image/_components.tg | Inclusive thresholding, run labeling and the compact component table |
 | vision/image/_components_packed.tg | Eight-sample thresholding from borrowed packed Gray8 memory |
 | vision/image/_shape.tg | Strided pixel buffer validation |
+| vision/image/_canny.tg | Gray8 Sobel gradients, directional peaks and Canny edge linking |
 | vision/image/_morphology.tg | Flat morphology masks, sparse operations, workspace and composite operations |
 | vision/image/_morphology_rect.tg | Separable Gray8 rectangular extrema and border mapping |
 | vision/image/_distance.tg | Public Gray8 distance planes and reusable workspace |
