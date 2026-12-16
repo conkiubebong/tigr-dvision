@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TIGR_REVISION: 58dd232b9d7d08557005b85aab6a359095cdcd74
+  TIGR_REVISION: 011b19b0f089457421b96ef27a0c19136e734ff4
 
 jobs:
   build:
@@ -30,20 +30,20 @@ jobs:
       - name: Build the module drivers from the source ZIP
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.18-windows-x64-embeddable.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'tigr-v0.2.20-windows-x64-embeddable.zip'
           $homeDir = Join-Path $env:RUNNER_TEMP 'daomai-package'
-          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.18'
-          Invoke-WebRequest "$release/tigr-v0.2.18-windows-x64-embeddable.zip" -OutFile $archive
-          if ((Get-FileHash $archive).Hash -ne '55066DCACEE2EF40383FFAEDAE0339243C53890C74CB2821101F769502725680') {
+          $release = 'https://github.com/conkiubebong/Tigr/releases/download/v0.2.20'
+          Invoke-WebRequest "$release/tigr-v0.2.20-windows-x64-embeddable.zip" -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '0BD6A861D27FC5AEC4C5B81470A013CFE2A490D5BCEBEA93A6A2E83276B4F145') {
             throw 'DaoMai archive checksum mismatch'
           }
           Expand-Archive $archive $homeDir
           $compiler = Join-Path $homeDir 'daomai.exe'
           $digest = (Get-FileHash $compiler).Hash
-          if ($digest -ne 'D349DCFDA2BC43ADCCC3CF726C6E06810F5C4C62C07EFCF148F9809827304930') {
+          if ($digest -ne 'BA23779BFD94DA780272BA5860D92A4B42EDD892AB488E134023804537974418') {
             throw 'DaoMai executable checksum mismatch'
           }
-          Write-Host "DaoMai v0.2.18 revision $env:TIGR_REVISION SHA-256 $digest"
+          Write-Host "DaoMai v0.2.20 revision $env:TIGR_REVISION SHA-256 $digest"
 
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle'
           $null = New-Item -ItemType Directory -Path $bundle
@@ -60,7 +60,7 @@ jobs:
           try {
             foreach ($target in @('windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64', 'android-arm64', 'android-armv7')) {
               $destination = New-Item -ItemType Directory -Path (Join-Path $bundle $target)
-              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'canny_driver', 'resize_driver', 'threshold_driver', 'threshold_packed_driver', 'histogram_packed_driver', 'correlation_driver', 'components_portable', 'difference_portable')
+              $drivers = @('image_io_driver', 'morphology_driver', 'distance_driver', 'canny_driver', 'contours_driver', 'resize_driver', 'threshold_driver', 'threshold_packed_driver', 'histogram_packed_driver', 'correlation_driver', 'components_portable', 'difference_portable')
               if ($target -notlike 'android-*') {
                 $drivers += @('gray8_stats_driver', 'template_driver', 'matrix_driver')
               }
@@ -68,8 +68,8 @@ jobs:
               foreach ($driver in $drivers) {
                 $name = if ($target -eq 'windows-x64') { "$driver.exe" } else { $driver }
                 $flags = @()
-                if ($target -eq 'windows-x64' -and $driver -in @('resize_driver', 'threshold_driver', 'threshold_packed_driver', 'canny_driver')) { $flags += '--mem-stats' }
-                if ($target -eq 'windows-x64' -and $driver -eq 'canny_driver') { $flags += '--mem-debug' }
+                if ($target -eq 'windows-x64' -and $driver -in @('resize_driver', 'threshold_driver', 'threshold_packed_driver', 'canny_driver', 'contours_driver')) { $flags += '--mem-stats' }
+                if ($target -eq 'windows-x64' -and $driver -in @('canny_driver', 'contours_driver')) { $flags += '--mem-debug' }
                 & $compiler build "$driver.tg" --path $homeDir --release --strict --target $target @flags -o (Join-Path $destination.FullName $name)
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
@@ -144,6 +144,7 @@ jobs:
           options=()
           if [[ "$DVISION_TARGET" == windows-x64 ]]; then options+=(--memory); fi
           python -B tests/check_canny.py "$dir/canny_driver$DVISION_SUFFIX" "${options[@]}"
+          python -B tests/check_contours.py "$dir/contours_driver$DVISION_SUFFIX" "${options[@]}"
           python -B tests/check_resize.py "$dir/resize_driver$DVISION_SUFFIX" "${options[@]}"
           python -B tests/check_threshold.py "$dir/threshold_driver$DVISION_SUFFIX" --packed "$dir/threshold_packed_driver$DVISION_SUFFIX" "${options[@]}"
           "$dir/components_portable$DVISION_SUFFIX"
@@ -201,4 +202,3 @@ jobs:
           curl --fail --location --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset" \
             --output "public-check/$asset"
           printf '%s  %s\n' "$expected" "public-check/$asset" | sha256sum -c -
-          gh release edit "$tag" --prerelease=false --latest

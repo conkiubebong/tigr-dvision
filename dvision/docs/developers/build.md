@@ -7,7 +7,7 @@ root:
 
 ```sh
 mkdir -p out
-for name in matrix template correlation gray8_stats components difference image_io morphology distance; do
+for name in matrix template correlation gray8_stats components difference image_io morphology distance canny contours; do
   daomai build tests/${name}_driver.tg --release --strict --path . -o out/${name}-test
   python3 tests/check_${name}.py out/${name}-test
 done
@@ -24,6 +24,11 @@ python3 tests/check_resize.py out/resize-test
   `tests/resize_packed_driver.tg`.
 - Build and run `tests/components_portable.tg` and `tests/difference_portable.tg`
   to verify the checked APIs on targets without native packed-memory reads.
+
+Build the contour driver on Windows with `--mem-stats --mem-debug` and run
+`check_contours.py --memory` to compare live allocations before and after
+1,000 additional uses of the same workspace. The contour checks use OpenCV
+4.12.0 or 5.1.0.
 
 ## References
 

@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Contour extraction for strided binary and Gray8 masks."""
+import mem
+
+from ._contour_result import CHAIN_NONE, CHAIN_SIMPLE, CONTOUR_CCOMP, CONTOUR_EXTERNAL
+from ._contour_result import CONTOUR_LIST, CONTOUR_TREE, Gray8Contours, _CONTOUR_ROW
+from ._contour_trace import _TRACE_ROW, _seed_mask, _seed_packed_mask, _trace_mask
+from ._shape import _PACKED_ADDRESS_MASK, _packed_gray8_span, _plane_row_bytes
+
+_MAX_PADDED_CELLS: int = 67108864
+_LINK_ROW: int = 5
+
+
+class ContourWorkspace:
+    """Reusable packed label storage and traversal tables."""
+
+    _plane: list[int]
+    _traces: list[int]
+    _links: list[int]
+
+    def __init__(self) -> None:
+        self._plane = []
+        self._traces = []
+        self._links = []
+
+
+def _contour_layout(width: int, height: int, mode: int, chain: int,
+                    offset_x: int, offset_y: int) -> int:
+    if width < 1 or height < 1 or width > _MAX_PADDED_CELLS - 2 or height > _MAX_PADDED_CELLS - 2:
+        raise ValueError("invalid contour image dimensions")
+    pitch: int = width + 2
+    if (height + 2) > _MAX_PADDED_CELLS // pitch:
+        raise ValueError("contour image exceeds the padded label budget")
+    if mode < CONTOUR_EXTERNAL or mode > CONTOUR_TREE:
+        raise ValueError("unsupported contour retrieval mode")
+    if chain != CHAIN_NONE and chain != CHAIN_SIMPLE:
+        raise ValueError("unsupported contour chain mode")
+    if offset_x < -2147483648 or offset_x > 2147483648 - width:
+        raise ValueError("contour x coordinates exceed the signed 32-bit range")
+    if offset_y < -2147483648 or offset_y > 2147483648 - height:
+        raise ValueError("contour y coordinates exceed the signed 32-bit range")
+    return pitch
+
+
+def _prepare_plane(storage: list[int], pitch: int, height: int) -> int:
+    words: int = (pitch * (height + 2) + 1) // 2
+    if words > len(storage):
+        storage.resize(words)
+    return mem.address_of(storage)
+
+
+def _link_traces(traces: list[int], links: list[int], mode: int) -> int:
+    size: int = len(traces) // _TRACE_ROW
+    links.resize(size * _LINK_ROW)
+    root: int = 0
+    for i in range(size):
+        trace: int = i * _TRACE_ROW
+        row: int = i * _LINK_ROW
+        parent: int = traces[trace + 2] + 1
+        links[row] = 0
+        links[row + 1] = 0
+        links[row + 2] = 0
+        links[row + 3] = 0
+        links[row + 4] = 0
+        if mode == CONTOUR_EXTERNAL and parent != 0:
+            continue
+        if mode == CONTOUR_LIST or (mode == CONTOUR_CCOMP and traces[trace + 3] == 0):
+            parent = 0
+        links[row + 3] = parent
+        sibling: int = root
+        if parent != 0:
+            children: int = (parent - 1) * _LINK_ROW + 2
+            sibling = links[children]
+            links[children] = i + 1
+        else:
+            root = i + 1
+        links[row] = sibling
+        if sibling != 0:
+            links[(sibling - 1) * _LINK_ROW + 1] = i + 1
+    return root
+
+
+def _output_traces(traces: list[int], links: list[int], nodes: list[int], mode: int) -> int:
+    child: int = _link_traces(traces, links, mode)
+    count: int = 0
+    while child != 0:
+        i: int = child - 1
+        link: int = i * _LINK_ROW
+        trace: int = i * _TRACE_ROW
+        count += 1
+        links[link + 4] = count
+        nodes.append(traces[trace])
+        nodes.append(traces[trace + 1])
+        nodes.append(links[link])
+        nodes.append(links[link + 1])
+        nodes.append(links[link + 2])
+        nodes.append(links[link + 3])
+        nodes.append(traces[trace + 3])
+        first: int = links[link + 2]
+        if first != 0:
+            child = first
+        else:
+            while child != 0 and links[(child - 1) * _LINK_ROW] == 0:
+                child = links[(child - 1) * _LINK_ROW + 3]
+            if child != 0:
+                child = links[(child - 1) * _LINK_ROW]
+    for row in range(0, len(nodes), _CONTOUR_ROW):
+        for slot in range(row + 2, row + 6):
+            label: int = nodes[slot]
+            nodes[slot] = -1 if label == 0 else links[(label - 1) * _LINK_ROW + 4] - 1
+    return count
+
+
+def _find_contour_paths(base: int, width: int, height: int, mode: int, simple: bool,
+                        workspace: ContourWorkspace, result: Gray8Contours) -> None:
+    traces: list[int] = workspace._traces
+    points: list[int] = result._points
+    links: list[int] = workspace._links
+    nodes: list[int] = result._nodes
+    traces.resize(0)
+    points.resize(0)
+    nodes.resize(0)
+    _trace_mask(base, width, height, simple, points, traces)
+    result.count = _output_traces(traces, links, nodes, mode)
+
+
+def find_contours_gray8_into(source: bytearray, width: int, height: int, stride: int,
+                             result: Gray8Contours, workspace: ContourWorkspace,
+                             mode: int = CONTOUR_TREE, chain: int = CHAIN_SIMPLE,
+                             offset_x: int = 0, offset_y: int = 0) -> None:
+    """Find contours of nonzero samples and reuse the output and scan storage."""
+    _plane_row_bytes(len(source), width, height, stride, 1)
+    pitch: int = _contour_layout(width, height, mode, chain, offset_x, offset_y)
+    plane: list[int] = workspace._plane
+    base: int = _prepare_plane(plane, pitch, height)
+    _seed_mask(base, source, width, height, stride)
+    _find_contour_paths(base, width, height, mode, chain == CHAIN_SIMPLE, workspace, result)
+    result._pitch = pitch
+    result._offset_x = offset_x
+    result._offset_y = offset_y
+
+
+def find_contours_gray8(source: bytearray, width: int, height: int, stride: int,
+                        mode: int = CONTOUR_TREE, chain: int = CHAIN_SIMPLE,
+                        offset_x: int = 0, offset_y: int = 0) -> Gray8Contours:
+    """Return owned pixel-center contours and their retrieval hierarchy."""
+    result: Gray8Contours = Gray8Contours()
+    workspace: ContourWorkspace = ContourWorkspace()
+    find_contours_gray8_into(source, width, height, stride, result, workspace, mode, chain, offset_x, offset_y)
+    return result
+
+
+def find_contours_gray8_packed_into(source: int, source_length: int, width: int, height: int, stride: int,
+                                    result: Gray8Contours, workspace: ContourWorkspace,
+                                    mode: int = CONTOUR_TREE, chain: int = CHAIN_SIMPLE,
+                                    offset_x: int = 0, offset_y: int = 0) -> None:
+    """Scan a borrowed one-byte-per-pixel mask without converting it to a managed list."""
+    _packed_gray8_span(source & _PACKED_ADDRESS_MASK, source_length, width, height, stride)
+    pitch: int = _contour_layout(width, height, mode, chain, offset_x, offset_y)
+    plane: list[int] = workspace._plane
+    base: int = _prepare_plane(plane, pitch, height)
+    _seed_packed_mask(base, source, width, height, stride)
+    _find_contour_paths(base, width, height, mode, chain == CHAIN_SIMPLE, workspace, result)
+    result._pitch = pitch
+    result._offset_x = offset_x
+    result._offset_y = offset_y

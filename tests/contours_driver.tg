@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+
+from dvision import ContourBounds, ContourWorkspace, Gray8Contours
+from dvision import CHAIN_NONE, CHAIN_SIMPLE, CONTOUR_TREE
+from dvision import find_contours_gray8, find_contours_gray8_into, find_contours_gray8_packed_into
+
+
+def _word(data: list[int], at: int) -> int:
+    return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24)
+
+
+def _signed(data: list[int], at: int) -> int:
+    return (_word(data, at) ^ 2147483648) - 2147483648
+
+
+def _print_result(result: Gray8Contours) -> None:
+    print(result.count)
+    for i in range(result.count):
+        rect: ContourBounds = result.bounds(i)
+        points: list[int] = result.points(i)
+        print(result.next(i), result.previous(i), result.first_child(i), result.parent(i),
+              result.is_hole(i), int(2.0 * result.area(i, True)),
+              result.arc_length(i), result.arc_length(i, False),
+              rect.x, rect.y, rect.width, rect.height, points)
+
+
+def _packed(data: list[int], at: int, width: int, height: int, stride: int,
+            result: Gray8Contours, work: ContourWorkspace, mode: int, method: int, x: int, y: int) -> None:
+    length: int = stride * height
+    region: list[int] = []
+    region.resize((length + 9) // 8 + 1)
+    base: int = mem.address_of(region)
+    source: int = int(i64(base).wrapping_add(i64(3)))
+    for i in range(length):
+        mem.write_u8(int(i64(source).wrapping_add(i64(i))), data[at + i])
+    find_contours_gray8_packed_into(source, (height - 1) * stride + width, width, height, stride,
+                                  result, work, mode, method, x, y)
+    for j in range(length):
+        assert mem.read_u8(int(i64(source).wrapping_add(i64(j)))) == data[at + j]
+
+
+def _managed(data: list[int], at: int, width: int, height: int, stride: int,
+             result: Gray8Contours, work: ContourWorkspace, mode: int, method: int, x: int, y: int) -> None:
+    length: int = stride * height
+    source: bytearray = bytearray(length)
+    for i in range(length):
+        source[i] = u8(data[at + i])
+    find_contours_gray8_into(source, width, height, stride, result, work, mode, method, x, y)
+    for j in range(length):
+        assert int(source[j]) == data[at + j]
+
+
+def _batch(path: str, packed: bool) -> None:
+    data: list[int] = fs.read_bytes(path)
+    total: int = _word(data, 0)
+    at: int = 4
+    result: Gray8Contours = Gray8Contours()
+    work: ContourWorkspace = ContourWorkspace()
+    for i in range(total):
+        width: int = _word(data, at)
+        height: int = _word(data, at + 4)
+        stride: int = _word(data, at + 8)
+        mode: int = _word(data, at + 12)
+        method: int = _word(data, at + 16)
+        x: int = _signed(data, at + 20)
+        y: int = _signed(data, at + 24)
+        at += 28
+        if packed:
+            _packed(data, at, width, height, stride, result, work, mode, method, x, y)
+        else:
+            _managed(data, at, width, height, stride, result, work, mode, method, x, y)
+        _print_result(result)
+        at += stride * height
+    assert at == len(data)
+
+
+def _reject(source: bytearray, width: int, height: int, stride: int, out: Gray8Contours,
+            work: ContourWorkspace, mode: int, chain: int, x: int) -> bool:
+    try:
+        find_contours_gray8_into(source, width, height, stride, out, work, mode, chain, x)
+    except ValueError:
+        return True
+    return False
+
+
+def _reject_packed(source: int, size: int, out: Gray8Contours, work: ContourWorkspace) -> bool:
+    try:
+        find_contours_gray8_packed_into(source, size, 4, 4, 4, out, work)
+    except ValueError:
+        return True
+    return False
+
+
+def _reject_point(out: Gray8Contours) -> bool:
+    try:
+        unused: int = out.x(0, out.point_count(0))
+    except ValueError:
+        return True
+    return False
+
+
+def _memory(rounds: int) -> None:
+    input: bytearray = [255, 255, 255, 0, 255, 0, 255, 0, 255, 255, 255, 0, 0, 0, 0, 0]
+    result: Gray8Contours = find_contours_gray8(input, 4, 4, 4)
+    work: ContourWorkspace = ContourWorkspace()
+    memory: list[int] = [0, 0]
+    address: int = mem.address_of(memory)
+    for i in range(rounds + 1):
+        find_contours_gray8_into(input, 4, 4, 4, result, work, CONTOUR_TREE,
+                                 CHAIN_NONE if i % 2 == 0 else CHAIN_SIMPLE)
+        assert result.count == 2 and result.parent(1) == 0 and result.is_hole(1)
+        assert result.area(0, True) == -4.0
+        assert _reject(input, 0, 4, 4, result, work, 3, 2, 0)
+        assert _reject(input, 4, 4, 3, result, work, 3, 2, 0)
+        assert _reject(input, 4, 5, 4, result, work, 3, 2, 0)
+        assert _reject(input, 4, 4, 4, result, work, 8, 2, 0)
+        assert _reject(input, 4, 4, 4, result, work, 3, 8, 0)
+        assert _reject(input, 4, 4, 4, result, work, 3, 2, 2147483647)
+        assert _reject_packed(0, 16, result, work)
+        assert _reject_packed(address, 15, result, work)
+        assert _reject_point(result)
+        assert result.count == 2 and result.parent(1) == 0 and result.area(0, True) == -4.0
+    print("PASS contour geometry, rejected inputs and reusable storage")
+
+
+def main(args: list[str]) -> None:
+    n: int = len(args)
+    if args[n - 2] == "memory":
+        _memory(int(args[n - 1]))
+    else:
+        _batch(args[n - 1], args[n - 2] == "packed")
+
+
+main(sys.argv)

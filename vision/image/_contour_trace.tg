@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Binary border following on a padded, packed signed-label plane."""
+import mem
+
+_TRACE_ROW: int = 4
+
+
+def _contour_address(base: int, offset: int) -> int:
+    return int(i64(base).wrapping_add(i64(offset)))
+
+
+def _mark(base: int, index: int) -> int:
+    return mem.read_i32(_contour_address(base, index * 4))
+
+
+def _set_mark(base: int, index: int, value: int) -> None:
+    mem.write_i32(_contour_address(base, index * 4), value)
+
+
+def _clear_border(base: int, pitch: int, height: int) -> None:
+    last: int = (height + 1) * pitch
+    for x in range(pitch):
+        _set_mark(base, x, 0)
+        _set_mark(base, last + x, 0)
+    for y in range(1, height + 1):
+        _set_mark(base, y * pitch, 0)
+        _set_mark(base, y * pitch + pitch - 1, 0)
+
+
+def _seed_mask(base: int, data: bytearray, width: int, height: int, stride: int) -> None:
+    pitch: int = width + 2
+    _clear_border(base, pitch, height)
+    for y in range(height):
+        src: int = y * stride
+        dst: int = (y + 1) * pitch + 1
+        for x in range(width):
+            _set_mark(base, dst + x, 0 if data[src + x] == u8(0) else 1)
+
+
+def _seed_packed_mask(base: int, address: int, width: int, height: int, stride: int) -> None:
+    pitch: int = width + 2
+    _clear_border(base, pitch, height)
+    for y in range(height):
+        src: int = _contour_address(address, y * stride)
+        dst: int = (y + 1) * pitch + 1
+        x: int = 0
+        while x <= width - 4:
+            sample: int = mem.read_u32(_contour_address(src, x))
+            if sample == 0:
+                if ((dst + x) & 1) == 0:
+                    mem.write_i64(_contour_address(base, (dst + x) * 4), 0)
+                    mem.write_i64(_contour_address(base, (dst + x + 2) * 4), 0)
+                else:
+                    _set_mark(base, dst + x, 0)
+                    _set_mark(base, dst + x + 1, 0)
+                    _set_mark(base, dst + x + 2, 0)
+                    _set_mark(base, dst + x + 3, 0)
+            else:
+                _set_mark(base, dst + x, 1 if (sample & 255) != 0 else 0)
+                _set_mark(base, dst + x + 1, 1 if (sample & 65280) != 0 else 0)
+                _set_mark(base, dst + x + 2, 1 if (sample & 16711680) != 0 else 0)
+                _set_mark(base, dst + x + 3, 1 if (sample >> 24) != 0 else 0)
+            x += 4
+        while x < width:
+            _set_mark(base, dst + x, 0 if mem.read_u8(_contour_address(src, x)) == 0 else 1)
+            x += 1
+
+
+def _follow_border(base: int, start: int, entry: int, delta: list[int],
+                   label: int, simple: bool, points: list[int]) -> None:
+    back: int = -1
+    for i in range(8):
+        d: int = (entry - i) & 7
+        if _mark(base, start + delta[d]) != 0:
+            back = d
+            break
+    if back < 0:
+        _set_mark(base, start, -label)
+        points.append(start)
+        return
+
+    predecessor: int = start + delta[back]
+    current: int = start
+    while True:
+        direction: int = (back + 1) & 7
+        neighbor: int = current + delta[direction]
+        east_checked: bool = False
+        while _mark(base, neighbor) == 0:
+            east_checked = east_checked or direction == 0
+            direction = (direction + 1) & 7
+            neighbor = current + delta[direction]
+        if not simple or direction != ((back + 4) & 7):
+            points.append(current)
+        if east_checked:
+            _set_mark(base, current, -label)
+        elif _mark(base, current) == 1:
+            _set_mark(base, current, label)
+        if neighbor == start and current == predecessor:
+            return
+        back = (direction + 4) & 7
+        current = neighbor
+
+
+def _trace_mask(base: int, width: int, height: int, simple: bool,
+                points: list[int], traces: list[int]) -> None:
+    pitch: int = width + 2
+    delta: list[int] = [1, 1 - pitch, -pitch, -1 - pitch, -1, pitch - 1, pitch, pitch + 1]
+    for y in range(1, height + 1):
+        edge: int = y * pitch
+        at: int = edge + 1
+        end: int = at + width
+        last: int = 1
+        left: int = 0
+        while at < end:
+            value: int = _mark(base, at)
+            if value == 0:
+                left = 0
+                if (at & 1) == 0:
+                    while at <= end - 4 and mem.read_i64(_contour_address(base, at * 4)) == 0 and mem.read_i64(_contour_address(base, (at + 2) * 4)) == 0:
+                        at += 4
+                    if at == end:
+                        continue
+                    if _mark(base, at) != 0:
+                        continue
+                at += 1
+                continue
+            if value == 1 and left != 0 and (at & 1) == 0 and at <= end - 5:
+                # A run of untouched positive pixels cannot change the parent
+                # hint or start a border before its last pixel.
+                if (mem.read_i64(_contour_address(base, at * 4)) == 4294967297
+                        and mem.read_i64(_contour_address(base, (at + 2) * 4)) == 4294967297
+                        and _mark(base, at + 4) != 0):
+                    left = 1
+                    at += 4
+                    continue
+            outer: bool = value == 1 and left == 0
+            hole: bool = not outer and value > 0 and _mark(base, at + 1) == 0
+            if outer or hole:
+                if hole and value > 1:
+                    last = value
+                parent: int = -1
+                if last > 1:
+                    previous: int = (last - 2) * _TRACE_ROW
+                    parent = last - 2
+                    if hole == (traces[previous + 3] != 0):
+                        parent = traces[previous + 2]
+                label: int = len(traces) // _TRACE_ROW + 2
+                offset: int = len(points)
+                _follow_border(base, at, 0 if hole else 4, delta, label, simple, points)
+                traces.append(offset)
+                traces.append(len(points) - offset)
+                traces.append(parent)
+                traces.append(1 if hole else 0)
+                value = _mark(base, at)
+            if value != 1:
+                last = abs(value)
+            left = value
+            at += 1

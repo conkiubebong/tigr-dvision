@@ -1,10 +1,10 @@
 # TigrDaoMaiVison
 
-TigrDaoMaiVison provides numerical arrays and computer vision for Tigr. It includes float64 matrices, histograms, frame differences, Gray8 contrast and thresholding, Canny edge detection, morphology, distance transforms, connected components, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr_dvision`, with no external Tigr module dependencies.
+TigrDaoMaiVison provides numerical arrays and computer vision for Tigr. It includes float64 matrices, histograms, frame differences, Gray8 contrast and thresholding, Canny edge detection, morphology, distance transforms, connected components, boundary contours, template matching, resizing, and PNG, JPEG, BMP, GIF and TIFF decoding. The repository is `tigr_dvision`, with no external Tigr module dependencies.
 
 ## Install
 
-Use DaoMai v0.2.16 or later for this release.
+This release is built and tested with DaoMai v0.2.20.
 
 ```sh
 daomai install tigr_dvision
@@ -29,7 +29,7 @@ Build and run it as described in the [quick start](dvision/docs/quick-start.md).
 |---|---|---|
 | `vision` | the common array and image functions | [Quick start](dvision/docs/quick-start.md) |
 | `vision.array` | matrices, histograms, frame differences | [Arrays](dvision/docs/arrays.md), [Differences](dvision/docs/differences.md) |
-| `vision.image` | contrast, thresholding, Canny, morphology, distance, components, matching, resize | [Filters](dvision/docs/filters.md), [Components](dvision/docs/components.md), [Template matching](dvision/docs/template-matching.md), [Resize](dvision/docs/resize.md) |
+| `vision.image` | contrast, thresholding, Canny, morphology, distance, components, contours, matching, resize | [Filters](dvision/docs/filters.md), [Components](dvision/docs/components.md), [Contours](dvision/docs/contours.md), [Template matching](dvision/docs/template-matching.md), [Resize](dvision/docs/resize.md) |
 | `vision.io` | image decoding and raw Android screenshots | [Image I/O](dvision/docs/image-io.md) |
 | `vision.simd` | x64-only entry points | [Platforms](dvision/docs/platforms.md) |
 | `dvision` | `vision.array` and `vision.image` functions under the module name | [Quick start](dvision/docs/quick-start.md) |

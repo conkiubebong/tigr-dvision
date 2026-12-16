@@ -13,3 +13,6 @@ from ._resize import ResizeU8Plan, ResizeU8Workspace, resize_u8_plan
 from ._threshold import Gray8Threshold, threshold_gray8, threshold_gray8_into, threshold_level_gray8
 from ._threshold_packed import threshold_gray8_packed_into
 from ._canny import CannyWorkspace, canny_gray8, canny_gray8_into, canny_gray8_packed_into
+from ._contour_result import CHAIN_NONE, CHAIN_SIMPLE, CONTOUR_CCOMP, CONTOUR_EXTERNAL, CONTOUR_LIST, CONTOUR_TREE
+from ._contour_result import ContourBounds, Gray8Contours
+from ._contours import ContourWorkspace, find_contours_gray8, find_contours_gray8_into, find_contours_gray8_packed_into

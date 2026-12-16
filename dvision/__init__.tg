@@ -14,3 +14,6 @@ from vision.image import DistanceWorkspace, distance_grid_gray8, distance_grid_g
 from vision.image import distance_transform_gray8, distance_transform_gray8_into
 from vision import Gray8Threshold, threshold_gray8, threshold_gray8_into, threshold_gray8_packed_into, threshold_level_gray8
 from vision import CannyWorkspace, canny_gray8, canny_gray8_into, canny_gray8_packed_into
+from vision.image import CHAIN_NONE, CHAIN_SIMPLE, CONTOUR_CCOMP, CONTOUR_EXTERNAL, CONTOUR_LIST, CONTOUR_TREE
+from vision.image import ContourBounds, Gray8Contours
+from vision.image import ContourWorkspace, find_contours_gray8, find_contours_gray8_into, find_contours_gray8_packed_into

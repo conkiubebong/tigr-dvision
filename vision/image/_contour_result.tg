@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Contour geometry and hierarchy stored without a class per contour."""
+
+CONTOUR_EXTERNAL: int = 0
+CONTOUR_LIST: int = 1
+CONTOUR_CCOMP: int = 2
+CONTOUR_TREE: int = 3
+CHAIN_NONE: int = 1
+CHAIN_SIMPLE: int = 2
+
+_CONTOUR_ROW: int = 7
+
+
+class ContourBounds:
+    """Half-open rectangle containing the pixel-center polyline."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+
+    def __init__(self, x: int, y: int, width: int, height: int) -> None:
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+
+
+class Gray8Contours:
+    """An owned collection of contours in depth-first hierarchy order."""
+
+    _points: list[int]
+    _nodes: list[int]
+    _pitch: int
+    _offset_x: int
+    _offset_y: int
+    count: int
+
+    def __init__(self) -> None:
+        self._points = []
+        self._nodes = []
+        self._pitch = 1
+        self._offset_x = 0
+        self._offset_y = 0
+        self.count = 0
+
+    def _index(self, contour: int) -> int:
+        if contour < 0 or contour >= self.count:
+            raise ValueError("contour index out of range")
+        return contour * _CONTOUR_ROW
+
+    def _position(self, contour: int, index: int) -> int:
+        row: int = self._index(contour)
+        if index < 0 or index >= self._nodes[row + 1]:
+            raise ValueError("contour point index out of range")
+        return self._points[self._nodes[row] + index]
+
+    def point_count(self, contour: int) -> int:
+        """Return the number of stored points without a repeated closing point."""
+        row: int = self._index(contour)
+        return self._nodes[row + 1]
+
+    def next(self, contour: int) -> int:
+        """Return the next sibling's index, or -1."""
+        row: int = self._index(contour)
+        return self._nodes[row + 2]
+
+    def previous(self, contour: int) -> int:
+        """Return the preceding sibling's index, or -1."""
+        row: int = self._index(contour)
+        return self._nodes[row + 3]
+
+    def first_child(self, contour: int) -> int:
+        """Return the first child's index, or -1."""
+        row: int = self._index(contour)
+        return self._nodes[row + 4]
+
+    def parent(self, contour: int) -> int:
+        """Return the parent's index, or -1."""
+        row: int = self._index(contour)
+        return self._nodes[row + 5]
+
+    def is_hole(self, contour: int) -> bool:
+        """Return whether this path traces an interior background border."""
+        row: int = self._index(contour)
+        return self._nodes[row + 6] != 0
+
+    def x(self, contour: int, index: int) -> int:
+        """Return one point's x coordinate in the output coordinate system."""
+        at: int = self._position(contour, index)
+        return at % self._pitch - 1 + self._offset_x
+
+    def y(self, contour: int, index: int) -> int:
+        """Return one point's y coordinate in the output coordinate system."""
+        at: int = self._position(contour, index)
+        return at // self._pitch - 1 + self._offset_y
+
+    def points(self, contour: int) -> list[int]:
+        """Copy the path as interleaved x and y coordinates."""
+        row: int = self._index(contour)
+        first: int = self._nodes[row]
+        length: int = self._nodes[row + 1]
+        out: list[int] = []
+        out.resize(length * 2)
+        for i in range(length):
+            at: int = self._points[first + i]
+            out[i * 2] = at % self._pitch - 1 + self._offset_x
+            out[i * 2 + 1] = at // self._pitch - 1 + self._offset_y
+        return out
+
+    def area(self, contour: int, oriented: bool = False) -> float:
+        """Return the polygon area in the pixel-center coordinate system."""
+        row: int = self._index(contour)
+        begin: int = self._nodes[row]
+        end: int = begin + self._nodes[row + 1]
+        last: int = self._points[end - 1]
+        prev_x: int = last % self._pitch
+        prev_y: int = last // self._pitch
+        twice: int = 0
+        for i in range(begin, end):
+            at: int = self._points[i]
+            x: int = at % self._pitch
+            y: int = at // self._pitch
+            twice += prev_x * y - prev_y * x
+            prev_x = x
+            prev_y = y
+        return float(twice if oriented else abs(twice)) * 0.5
+
+    def arc_length(self, contour: int, closed: bool = True) -> float:
+        """Sum Euclidean lengths along the stored polyline."""
+        row: int = self._index(contour)
+        begin: int = self._nodes[row]
+        end: int = begin + self._nodes[row + 1]
+        start: int = begin if closed else begin + 1
+        last: int = self._points[end - 1] if closed else self._points[begin]
+        prev_x: int = last % self._pitch
+        prev_y: int = last // self._pitch
+        straight: int = 0
+        diagonal: int = 0
+        for i in range(start, end):
+            at: int = self._points[i]
+            x: int = at % self._pitch
+            y: int = at // self._pitch
+            dx: int = abs(x - prev_x)
+            dy: int = abs(y - prev_y)
+            straight += abs(dx - dy)
+            diagonal += min(dx, dy)
+            prev_x = x
+            prev_y = y
+        return float(straight) + float(diagonal) * 1.4142135623730951
+
+    def bounds(self, contour: int) -> ContourBounds:
+        """Return the smallest half-open integer rectangle containing the path."""
+        row: int = self._index(contour)
+        begin: int = self._nodes[row]
+        end: int = begin + self._nodes[row + 1]
+        first: int = self._points[begin]
+        left: int = first % self._pitch
+        right: int = left
+        top: int = first // self._pitch
+        bottom: int = top
+        for i in range(begin + 1, end):
+            at: int = self._points[i]
+            x: int = at % self._pitch
+            y: int = at // self._pitch
+            left = min(left, x)
+            right = max(right, x)
+            top = min(top, y)
+            bottom = max(bottom, y)
+        return ContourBounds(left - 1 + self._offset_x, top - 1 + self._offset_y,
+                             right - left + 1, bottom - top + 1)
