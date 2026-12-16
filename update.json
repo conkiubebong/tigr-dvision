@@ -1,9 +1,9 @@
 {
   "name": "tigr_dvision",
-  "description": "TigrDaoMaiVison adds single-channel Gray8 Canny, including apertures 3, 5 and 7, L1 and L2 gradients, and reusable native buffers.",
-  "summary": "Gray8 Canny, thresholding, morphology, connected components, distance transforms, template matching, image codecs and matrix helpers.",
+  "description": "TigrDaoMaiVison adds Gray8 contours with four retrieval modes, two path encodings, reusable buffers and geometry measurements.",
+  "summary": "Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
   "domain": "vision",
-  "use_when": "Threshold or analyze Gray8 images with morphology, connected components or template matching.",
+  "use_when": "Measure Gray8 contours or analyze images with morphology, connected components or template matching.",
   "keywords": [
     "computer vision",
     "opencv",
@@ -12,9 +12,9 @@
     "template matching",
     "gray8",
     "histogram",
-    "thresholding"
+    "contours"
   ],
-  "latest": "v0.3.4",
+  "latest": "v0.3.5",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
@@ -67,6 +67,12 @@
     "v0.3.4": {
       "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.4/tigr_dvision-v0.3.4.zip",
       "sha256": "130faa0d0e057d178789d116b95234b7984f4c8828acfe693e95a1c101374364",
+      "date": "2026-12-16",
+      "dependencies": {}
+    },
+    "v0.3.5": {
+      "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.5/tigr_dvision-v0.3.5.zip",
+      "sha256": "03eece4efbf7c1bbd507b4da9975fcc4e6df628c7c449daeb35293f83f143331",
       "date": "2026-12-16",
       "dependencies": {}
     }
