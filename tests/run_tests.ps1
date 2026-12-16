@@ -51,6 +51,8 @@ try {
     }
     $canny = Build 'tests/canny_driver.tg' 'canny' ($rel + '--mem-debug' + '--mem-stats')
     Step 'check_canny' { & $Python -B tests/check_canny.py $canny --memory }
+    $background = Build 'tests/background_driver.tg' 'background' ($rel + '--mem-debug' + '--mem-stats')
+    Step 'check_background' { & $Python -B tests/check_background.py $background --memory }
     $resize = Build 'tests/resize_driver.tg' 'resize' ($rel + '--mem-stats')
     Step 'check_resize' { & $Python -B tests/check_resize.py $resize --memory }
     foreach ($n in 'resize_packed_driver', 'components_portable', 'difference_portable') {

@@ -1,0 +1,562 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Adaptive Gaussian background subtraction for native uint8 video planes."""
+
+import mem
+from ._shape import _PACKED_ADDRESS_MASK, _packed_gray8_span
+
+_NO_MODE: int = 4294967295
+
+
+class Mog2Options:
+    """Learning, mixture, variance and shadow parameters for uint8 frames."""
+
+    history: int
+    mixtures: int
+    variance_threshold: float
+    generation_threshold: float
+    background_ratio: float
+    initial_variance: float
+    min_variance: float
+    max_variance: float
+    complexity: float
+    detect_shadows: bool
+    shadow_threshold: float
+    shadow_value: int
+
+    def __init__(self, history: int = 500, variance_threshold: float = 16.0,
+                 detect_shadows: bool = True) -> None:
+        self.history = history if history > 0 else 500
+        self.mixtures = 5
+        self.variance_threshold = variance_threshold if variance_threshold > 0.0 else 16.0
+        self.generation_threshold = 9.0
+        self.background_ratio = 0.9
+        self.initial_variance = 15.0
+        self.min_variance = 4.0
+        self.max_variance = 75.0
+        self.complexity = 0.05
+        self.detect_shadows = detect_shadows
+        self.shadow_threshold = 0.5
+        self.shadow_value = 127
+
+    def _validate(self) -> None:
+        if self.history < 1 or self.mixtures < 1 or self.mixtures > 16:
+            raise ValueError("invalid background history or mixture count")
+        if not (0.0 < self.variance_threshold <= 65536.0 and 0.0 < self.generation_threshold <= 65536.0):
+            raise ValueError("invalid background distance threshold")
+        if not (0.0 < self.min_variance <= self.max_variance <= 65536.0 and
+                0.0 < self.initial_variance <= 65536.0):
+            raise ValueError("invalid background variance")
+        if not (0.0 < self.background_ratio <= 1.0 and 0.0 <= self.complexity <= 1.0):
+            raise ValueError("invalid background weight parameters")
+        if not (0.0 <= self.shadow_threshold <= 1.0 and 0 <= self.shadow_value <= 255):
+            raise ValueError("invalid background shadow parameters")
+
+
+def _span(length: int, width: int, height: int, stride: int) -> int:
+    if width < 1 or height < 1 or stride < width or length < width:
+        raise ValueError("invalid background frame storage")
+    if height - 1 > (length - width) // stride:
+        raise ValueError("background frame storage is too short")
+    return (height - 1) * stride + width
+
+
+def _shadow(v0: float, v1: float, v2: float, m0: float, m1: float, m2: float,
+            variance: float, options: Mog2Options) -> int:
+    scale_sq: float = m0 * m0 + m1 * m1 + m2 * m2
+    if scale_sq == 0.0:
+        return -1
+    projection: float = v0 * m0 + v1 * m1 + v2 * m2
+    if projection < options.shadow_threshold * scale_sq or projection > scale_sq:
+        return 0
+    scale: float = projection / scale_sq
+    e0: float = v0 - scale * m0
+    e1: float = v1 - scale * m1
+    e2: float = v2 - scale * m2
+    return 1 if e0 * e0 + e1 * e1 + e2 * e2 < options.variance_threshold * variance * scale * scale else 0
+
+
+def _rounded_byte(value: float) -> int:
+    whole: int = int(value)
+    fraction: float = value - float(whole)
+    if fraction > 0.5 or (fraction == 0.5 and (whole & 1) != 0):
+        whole += 1
+    return min(255, max(0, whole))
+
+
+def _same_row(source: int, cached: int, count: int) -> bool:
+    at: int = 0
+    while at <= count - 8:
+        if mem.read_i64(source + at) != mem.read_i64(cached + at):
+            return False
+        at += 8
+    while at < count:
+        if mem.read_u8(source + at) != mem.read_u8(cached + at):
+            return False
+        at += 1
+    return True
+
+
+def _zero_row(dst: int, count: int) -> None:
+    at: int = 0
+    while at <= count - 8:
+        mem.write_i64(dst + at, 0)
+        at += 8
+    while at < count:
+        mem.write_u8(dst + at, 0)
+        at += 1
+
+
+class _StableRows:
+    pixels: list[int]
+    valid: list[int]
+    variance: float
+
+    def __init__(self) -> None:
+        self.pixels = []
+        self.valid = []
+        self.variance = 0.0
+
+
+class Mog2Background:
+    """A stateful background model with one inline mode per pixel and reusable overflow slots."""
+
+    options: Mog2Options
+    _width: int
+    _height: int
+    _channels: int
+    _frames: int
+    _modes: int
+    _fields: int
+    _slot_words: int
+    _slots: int
+    _free: int
+    _linked: bool
+    _alpha: float
+    _decay: float
+    _prune: float
+    _primary: list[float]
+    _links: list[int]
+    _extra: list[float]
+    _work: list[float]
+    _source: list[int]
+    _mask: list[int]
+    _rows: _StableRows
+
+    def __init__(self, options: Mog2Options) -> None:
+        self.options = options
+        self._width = 0
+        self._height = 0
+        self._channels = 0
+        self._frames = 0
+        self._modes = 0
+        self._fields = 0
+        self._slot_words = 0
+        self._slots = 0
+        self._free = 0
+        self._linked = False
+        self._alpha = 0.0
+        self._decay = 1.0
+        self._prune = 0.0
+        self._primary = []
+        self._links = []
+        self._extra = []
+        self._work = []
+        self._source = []
+        self._mask = []
+        self._rows = _StableRows()
+
+    def reset(self) -> None:
+        """Discard the learned background and release the model's storage."""
+        self._source = []
+        self._mask = []
+        self._discard()
+
+    def _discard(self) -> None:
+        self._frames = 0
+        self._width = 0
+        self._height = 0
+        self._channels = 0
+        self._slots = 0
+        self._free = 0
+        self._linked = False
+        self._primary = []
+        self._links = []
+        self._extra = []
+        self._work = []
+        self._rows.pixels = []
+        self._rows.valid = []
+        self._rows.variance = 0.0
+
+    def _start(self, width: int, height: int, channels: int) -> None:
+        self._discard()
+        self._width = width
+        self._height = height
+        self._channels = channels
+        self._modes = self.options.mixtures
+        self._fields = channels + 2
+        self._slot_words = 1 + (self._modes - 1) * self._fields
+        self._primary.resize(width * height * self._fields)
+        self._links.resize((width * height + 1) // 2)
+        self._work.resize(self._modes * self._fields)
+
+    def _slot(self) -> int:
+        if self._free != 0:
+            slot: int = self._free
+            self._free = int(self._extra[(slot - 1) * self._slot_words])
+            return slot
+        if self._slots == len(self._extra) // self._slot_words:
+            next_slots: int = max(32, self._slots * 2)
+            self._extra.resize(min(self._width * self._height, next_slots) * self._slot_words)
+        self._slots += 1
+        return self._slots
+
+    def _load(self, pixel: int, slot: int) -> int:
+        if slot == _NO_MODE:
+            return 0
+        width: int = self._fields
+        for field in range(width):
+            self._work[field] = self._primary[pixel * width + field]
+        if slot == 0:
+            return 1
+        first: int = (slot - 1) * self._slot_words
+        count: int = int(self._extra[first])
+        for i in range((count - 1) * width):
+            self._work[width + i] = self._extra[first + 1 + i]
+        return count
+
+    def _store(self, pixel: int, slot: int, count: int) -> int:
+        if count == 0:
+            if slot != 0 and slot != _NO_MODE:
+                self._extra[(slot - 1) * self._slot_words] = float(self._free)
+                self._free = slot
+            return _NO_MODE
+        width: int = self._fields
+        for field in range(width):
+            self._primary[pixel * width + field] = self._work[field]
+        if count == 1:
+            if slot != 0 and slot != _NO_MODE:
+                self._extra[(slot - 1) * self._slot_words] = float(self._free)
+                self._free = slot
+            return 0
+        if slot == 0 or slot == _NO_MODE:
+            slot = self._slot()
+        first: int = (slot - 1) * self._slot_words
+        self._extra[first] = float(count)
+        for i in range((count - 1) * width):
+            self._extra[first + 1 + i] = self._work[width + i]
+        return slot
+
+    def _copy_mode(self, dst: int, src: int) -> None:
+        for field in range(self._fields):
+            self._work[dst + field] = self._work[src + field]
+
+    def _raise_mode(self, index: int) -> None:
+        width: int = self._fields
+        at: int = index * width
+        while at >= width and self._work[at] >= self._work[at - width]:
+            for field in range(width):
+                above: int = at - width + field
+                value: float = self._work[above]
+                self._work[above] = self._work[at + field]
+                self._work[at + field] = value
+            at -= width
+
+    def _shadow_modes(self, count: int, v0: float, v1: float, v2: float) -> int:
+        total: float = 0.0
+        for mode in range(count):
+            at: int = mode * self._fields
+            m1: float = self._work[at + 3] if self._channels == 3 else 0.0
+            m2: float = self._work[at + 4] if self._channels == 3 else 0.0
+            shadow: int = _shadow(v0, v1, v2, self._work[at + 2], m1, m2, self._work[at + 1], self.options)
+            if shadow == 1:
+                return self.options.shadow_value
+            if shadow < 0:
+                break
+            total += self._work[at]
+            if total > self.options.background_ratio:
+                break
+        return 255
+
+    def _several(self, pixel: int, slot: int, v0: float, v1: float, v2: float, link: int) -> int:
+        count: int = self._load(pixel, slot)
+        fields: int = self._fields
+        color: bool = self._channels == 3
+        options: Mog2Options = self.options
+        total: float = 0.0
+        background: bool = False
+        matched: bool = False
+        kept: int = 0
+        for mode in range(count):
+            at: int = mode * fields
+            weight: float = self._work[at] * self._decay - self._prune
+            fit: bool = False
+            if not matched:
+                variance: float = self._work[at + 1]
+                d0: float = v0 - self._work[at + 2]
+                d1: float = v1 - self._work[at + 3] if color else 0.0
+                d2: float = v2 - self._work[at + 4] if color else 0.0
+                distance: float = d0 * d0 + d1 * d1 + d2 * d2
+                if total < options.background_ratio and distance < options.variance_threshold * variance:
+                    background = True
+                if distance < options.generation_threshold * variance:
+                    fit = True
+                    matched = True
+                    weight += self._alpha
+                    if weight > 0.0:
+                        adapt: float = self._alpha / weight
+                        self._work[at + 1] = min(options.max_variance, max(options.min_variance,
+                                                  variance + adapt * (distance - variance)))
+                        self._work[at + 2] += adapt * d0
+                        if color:
+                            self._work[at + 3] += adapt * d1
+                            self._work[at + 4] += adapt * d2
+            if weight >= self._prune:
+                dest: int = kept * fields
+                self._work[at] = weight
+                if dest != at:
+                    self._copy_mode(dest, at)
+                total += weight
+                if fit:
+                    self._raise_mode(kept)
+                kept += 1
+        inverse: float = 1.0 / total if total > 0.00000011920928955078125 else 0.0
+        for mode in range(kept):
+            self._work[mode * fields] *= inverse
+        if not matched and self._alpha > 0.0:
+            kept = min(kept + 1, self._modes)
+            at = (kept - 1) * fields
+            for mode in range(kept - 1):
+                self._work[mode * fields] *= self._decay
+            self._work[at] = 1.0 if kept == 1 else self._alpha
+            self._work[at + 1] = options.initial_variance
+            self._work[at + 2] = v0
+            if color:
+                self._work[at + 3] = v1
+                self._work[at + 4] = v2
+            self._raise_mode(kept - 1)
+        placed: int = self._store(pixel, slot, kept)
+        if placed != slot:
+            mem.write_u32(link, placed)
+            self._linked = True
+        if background:
+            return 0
+        return self._shadow_modes(kept, v0, v1, v2) if options.detect_shadows else 255
+
+    def _decay_second(self, start: int, slot: int, link: int, dominant: float) -> None:
+        first: int = (slot - 1) * self._slot_words
+        weight: float = self._extra[first + 1] * self._decay - self._prune
+        if weight < self._prune:
+            self._extra[first] = float(self._free)
+            self._free = slot
+            mem.write_u32(link, 0)
+            mem.write_f64(start, 1.0)
+        else:
+            inverse: float = 1.0 / (dominant + weight)
+            mem.write_f64(start, dominant * inverse)
+            self._extra[first + 1] = weight * inverse
+
+    def _apply(self, source: int, output: int, width: int, height: int, channels: int,
+               stride: int, out_stride: int, rate: float) -> None:
+        options: Mog2Options = self.options
+        options._validate()
+        if rate != rate:
+            raise ValueError("invalid background learning rate")
+        if self._frames == 0 or rate >= 1.0 or width != self._width or height != self._height or channels != self._channels or options.mixtures != self._modes:
+            self._start(width, height, channels)
+        first: bool = self._frames == 0
+        self._frames = min(1073741824, self._frames + 1)
+        self._alpha = rate if rate >= 0.0 and rate < 1.0 and not first else 1.0 / float(min(2 * self._frames, options.history))
+        self._decay = 1.0 - self._alpha
+        self._prune = self._alpha * options.complexity
+        single_adapt: float = self._alpha / (1.0 - self._prune) if self._prune < 1.0 else 0.0
+        fields: int = self._fields
+        color: bool = channels == 3
+        primary: i64 = i64(mem.address_of(self._primary))
+        links: i64 = i64(mem.address_of(self._links))
+        generation: float = options.generation_threshold
+        threshold: float = options.variance_threshold
+        low_variance: float = options.min_variance
+        high_variance: float = options.max_variance
+        linked: bool = self._linked
+        simple: bool = self._prune <= 0.5
+        cache_rows: bool = source != output and simple
+        rows: _StableRows = self._rows
+        row_bytes: int = width * channels
+        if cache_rows and len(rows.valid) == 0:
+            rows.valid.resize(height)
+            rows.pixels.resize((row_bytes * height + 7) // 8)
+        elif rows.variance != low_variance:
+            for y in range(len(rows.valid)):
+                rows.valid[y] = 0
+        rows.variance = low_variance
+        cached_base: int = mem.address_of(rows.pixels) if cache_rows else 0
+        record: i64 = i64(fields * 8)
+        record_row: i64 = i64(fields * 8 * width)
+        byte: i64 = i64(1)
+        pixel_step: i64 = i64(channels)
+        pixel: int = 0
+        for y in range(height):
+            src: i64 = i64(source).wrapping_add(i64(y * stride))
+            dst: i64 = i64(output).wrapping_add(i64(y * out_stride))
+            cached: int = cached_base + y * row_bytes
+            if cache_rows and rows.valid[y] != 0 and _same_row(int(src), cached, row_bytes):
+                _zero_row(int(dst), width)
+                pixel += width
+                primary = primary.wrapping_add(record_row)
+                continue
+            # Only an exactly observed, single Gaussian at the variance floor can be skipped next time.
+            row_stable: bool = cache_rows and not first
+            source_row: int = int(src)
+            for _ in range(width):
+                v0: float = float(mem.read_u8(int(src)))
+                v1: float = float(mem.read_u8(int(src.wrapping_add(byte)))) if color else 0.0
+                v2: float = float(mem.read_u8(int(src.wrapping_add(i64(2))))) if color else 0.0
+                src = src.wrapping_add(pixel_step)
+                at: int = int(primary)
+                mask: int = 255
+                if first:
+                    mem.write_f64(at, 1.0)
+                    mem.write_f64(at + 8, options.initial_variance)
+                    mem.write_f64(at + 16, v0)
+                    if color:
+                        mem.write_f64(at + 24, v1)
+                        mem.write_f64(at + 32, v2)
+                    if options.detect_shadows and v0 + v1 + v2 > 0.0:
+                        mask = options.shadow_value
+                else:
+                    link: int = int(links.wrapping_add(i64(pixel * 4)))
+                    slot: int = mem.read_u32(link) if linked else 0
+                    two: bool = slot != 0 and slot != _NO_MODE and self._extra[(slot - 1) * self._slot_words] == 2.0
+                    if simple and ((slot == 0 and mem.read_f64(at) == 1.0) or two):
+                        variance: float = mem.read_f64(at + 8)
+                        m0: float = mem.read_f64(at + 16)
+                        m1: float = mem.read_f64(at + 24) if color else 0.0
+                        m2: float = mem.read_f64(at + 32) if color else 0.0
+                        d0: float = v0 - m0
+                        d1: float = v1 - m1
+                        d2: float = v2 - m2
+                        distance: float = d0 * d0 + d1 * d1 + d2 * d2
+                        dominant: float = mem.read_f64(at) * self._decay - self._prune + self._alpha if two else 1.0
+                        if distance < generation * variance and distance < threshold * variance and dominant >= self._prune:
+                            adapt: float = self._alpha / dominant if two else single_adapt
+                            if two:
+                                self._decay_second(at, slot, link, dominant)
+                            if distance != 0.0 or variance != low_variance:
+                                mem.write_f64(at + 8, min(high_variance, max(low_variance,
+                                                          variance + adapt * (distance - variance))))
+                            if distance != 0.0:
+                                mem.write_f64(at + 16, m0 + adapt * d0)
+                                if color:
+                                    mem.write_f64(at + 24, m1 + adapt * d1)
+                                    mem.write_f64(at + 32, m2 + adapt * d2)
+                            if two or distance != 0.0 or variance != low_variance:
+                                row_stable = False
+                            mask = 0
+                        else:
+                            mask = self._several(pixel, slot, v0, v1, v2, link)
+                            linked = self._linked
+                            row_stable = False
+                    else:
+                        mask = self._several(pixel, slot, v0, v1, v2, link)
+                        linked = self._linked
+                        row_stable = False
+                mem.write_u8(int(dst), mask)
+                dst = dst.wrapping_add(byte)
+                primary = primary.wrapping_add(record)
+                pixel += 1
+            if row_stable:
+                mem.copy(cached, source_row, row_bytes)
+                rows.valid[y] = 1
+            elif len(rows.valid) != 0:
+                rows.valid[y] = 0
+
+    def _check_shape(self, width: int, height: int, channels: int) -> None:
+        if width < 1 or height < 1 or width > 16777216 // height or (channels != 1 and channels != 3):
+            raise ValueError("expected a Gray8 or BGR8 background frame within the pixel budget")
+
+    def apply_packed_into(self, source: int, source_length: int, output: int, output_length: int,
+                          width: int, height: int, channels: int, stride: int, out_stride: int,
+                          learning_rate: float = -1.0) -> None:
+        """Update from a borrowed packed Gray8 or BGR8 frame and preserve mask padding."""
+        self._check_shape(width, height, channels)
+        src: int = source & _PACKED_ADDRESS_MASK
+        dst: int = output & _PACKED_ADDRESS_MASK
+        src_span: int = _packed_gray8_span(src, source_length, width * channels, height, stride)
+        dst_span: int = _packed_gray8_span(dst, output_length, width, height, out_stride)
+        if src < dst + dst_span and dst < src + src_span:
+            if src != dst or channels != 1 or stride != out_stride:
+                raise ValueError("overlapping background frame and mask")
+        self._apply(source, output, width, height, channels, stride, out_stride, learning_rate)
+
+    def apply_into(self, data: bytearray, mask: bytearray, width: int, height: int, channels: int,
+                   stride: int, out_stride: int, learning_rate: float = -1.0) -> None:
+        """Update from managed Gray8 or BGR8 storage into a reusable mask."""
+        self._check_shape(width, height, channels)
+        _span(len(data), width * channels, height, stride)
+        _span(len(mask), width, height, out_stride)
+        row_bytes: int = width * channels
+        self._source.resize((row_bytes * height + 7) // 8)
+        self._mask.resize((width * height + 7) // 8)
+        source: int = mem.address_of(self._source)
+        target: int = mem.address_of(self._mask)
+        for y in range(height):
+            for x in range(row_bytes):
+                mem.write_u8(source + y * row_bytes + x, int(data[y * stride + x]))
+        self._apply(source, target, width, height, channels, row_bytes, width, learning_rate)
+        for y in range(height):
+            for x in range(width):
+                mask[y * out_stride + x] = u8(mem.read_u8(target + y * width + x))
+
+    def apply(self, data: bytearray, width: int, height: int, channels: int,
+              stride: int, learning_rate: float = -1.0) -> bytearray:
+        """Return a contiguous mask and update the background model."""
+        self._check_shape(width, height, channels)
+        mask: bytearray = bytearray(width * height)
+        self.apply_into(data, mask, width, height, channels, stride, width, learning_rate)
+        return mask
+
+    def background_image_into(self, output: bytearray, stride: int) -> None:
+        """Write the current background in input channel order and preserve padding."""
+        if self._frames == 0:
+            return
+        channels: int = self._channels
+        width: int = self._width
+        _span(len(output), width * channels, self._height, stride)
+        link_base: i64 = i64(mem.address_of(self._links))
+        for pixel in range(width * self._height):
+            slot: int = mem.read_u32(int(link_base.wrapping_add(i64(pixel * 4))))
+            count: int = self._load(pixel, slot)
+            total: float = 0.0
+            sum0: float = 0.0
+            sum1: float = 0.0
+            sum2: float = 0.0
+            for mode in range(count):
+                at: int = mode * self._fields
+                weight: float = self._work[at]
+                total += weight
+                sum0 += weight * self._work[at + 2]
+                if channels == 3:
+                    sum1 += weight * self._work[at + 3]
+                    sum2 += weight * self._work[at + 4]
+                if total > self.options.background_ratio:
+                    break
+            offset: int = (pixel // width) * stride + (pixel % width) * channels
+            scale: float = 1.0 / total if total > 0.0 else 0.0
+            output[offset] = u8(_rounded_byte(sum0 * scale))
+            if channels == 3:
+                output[offset + 1] = u8(_rounded_byte(sum1 * scale))
+                output[offset + 2] = u8(_rounded_byte(sum2 * scale))
+
+    def background_image(self) -> bytearray:
+        """Return the packed weighted background. Before training this returns an empty image."""
+        stride: int = self._width * self._channels
+        output: bytearray = bytearray(stride * self._height)
+        self.background_image_into(output, stride)
+        return output
+
+
+def create_background_mog2(history: int = 500, variance_threshold: float = 16.0,
+                           detect_shadows: bool = True) -> Mog2Background:
+    """Create an empty Gaussian mixture background subtractor for uint8 frames."""
+    options: Mog2Options = Mog2Options(history, variance_threshold, detect_shadows)
+    return Mog2Background(options)

@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import mem
+import sys
+from dvision import Mog2Background, Mog2Options, create_background_mog2
+
+
+def _check() -> None:
+    model: Mog2Background = create_background_mog2()
+    pixels: bytearray = bytearray(4)
+    mask: bytearray = bytearray(4)
+    pixels[0] = u8(80)
+    mask[0] = u8(17)
+    caught: bool = False
+    try:
+        model.apply_into(pixels, mask, 2, 1, 1, 2, 1)
+    except ValueError:
+        caught = True
+    assert caught and mask[0] == u8(17)
+    empty: bytearray = model.background_image()
+    assert len(empty) == 0
+    model.apply_into(pixels, pixels, 2, 1, 1, 2, 2)
+    assert pixels[0] == u8(127) and pixels[1] == u8(255)
+    model.reset()
+    pixels[0] = u8(20)
+    model.apply_into(pixels, mask, 1, 1, 3, 3, 1, 0.0)
+    assert mask[0] == u8(127)
+    shape_changed: bytearray = model.background_image()
+    assert len(shape_changed) == 3 and shape_changed[0] == u8(20)
+    pixels[3] = u8(90)
+    model.background_image_into(pixels, 4)
+    assert pixels[0] == u8(20) and pixels[3] == u8(90)
+    print("PASS background bounds, empty state, aliasing and channel reset")
+
+
+def _repeat(rounds: int) -> None:
+    options: Mog2Options = Mog2Options(80, 16.0, False)
+    model: Mog2Background = Mog2Background(options)
+    pixels: bytearray = bytearray(96)
+    mask: bytearray = bytearray(96)
+    for i in range(rounds):
+        if (i % 12) == 0:
+            model.reset()
+        pixels[i % 96] = u8((i * 23) % 256)
+        model.apply_into(pixels, mask, 12, 8, 1, 12, 12, 0.15)
+    model.reset()
+    print(rounds)
+
+
+def _fixture(input_path: str, config_path: str, output_path: str, packed: bool) -> None:
+    data: list[int] = fs.read_bytes(input_path)
+    config: list[str] = fs.read_text(config_path).split("\n")
+    width: int = int(config[0])
+    height: int = int(config[1])
+    channels: int = int(config[2])
+    stride: int = int(config[3])
+    out_stride: int = int(config[4])
+    options: Mog2Options = Mog2Options(int(config[5]), float(config[6]), int(config[7]) != 0)
+    options.mixtures = int(config[8])
+    options.generation_threshold = float(config[9])
+    options.background_ratio = float(config[10])
+    options.initial_variance = float(config[11])
+    options.min_variance = float(config[12])
+    options.max_variance = float(config[13])
+    options.complexity = float(config[14])
+    options.shadow_threshold = float(config[15])
+    options.shadow_value = int(config[16])
+    model: Mog2Background = Mog2Background(options)
+    frames: int = int(config[17])
+    frame_size: int = height * stride
+    mask_size: int = height * out_stride
+    pixels: bytearray = bytearray(frame_size)
+    mask: bytearray = bytearray(mask_size)
+    source_words: list[int] = []
+    mask_words: list[int] = []
+    source_words.resize((frame_size + 7) // 8)
+    mask_words.resize((mask_size + 7) // 8)
+    source: int = mem.address_of(source_words)
+    target: int = mem.address_of(mask_words)
+    result: list[int] = []
+    assert len(data) == frames * frame_size
+    for frame in range(frames):
+        rate: float = float(config[18 + frame])
+        if packed:
+            for i in range(frame_size):
+                mem.write_u8(source + i, data[frame * frame_size + i])
+            for i in range(mask_size):
+                mem.write_u8(target + i, 171)
+            model.apply_packed_into(source, frame_size, target, mask_size, width, height, channels, stride, out_stride, rate)
+            for i in range(mask_size):
+                result.append(mem.read_u8(target + i))
+        else:
+            for i in range(frame_size):
+                pixels[i] = u8(data[frame * frame_size + i])
+            for i in range(mask_size):
+                mask[i] = u8(171)
+            model.apply_into(pixels, mask, width, height, channels, stride, out_stride, rate)
+            for i in range(mask_size):
+                result.append(int(mask[i]))
+        reference: bytearray = model.background_image()
+        for i in range(len(reference)):
+            result.append(int(reference[i]))
+    fs.write_bytes(output_path, result)
+
+
+args: list[str] = sys.argv
+end: int = len(args)
+mode: str = args[end - 1]
+if mode == "check":
+    _check()
+elif mode == "repeat":
+    _repeat(int(args[end - 2]))
+else:
+    _fixture(args[end - 4], args[end - 3], args[end - 2], mode == "packed")

@@ -16,3 +16,4 @@ from ._canny import CannyWorkspace, canny_gray8, canny_gray8_into, canny_gray8_p
 from ._contour_result import CHAIN_NONE, CHAIN_SIMPLE, CONTOUR_CCOMP, CONTOUR_EXTERNAL, CONTOUR_LIST, CONTOUR_TREE
 from ._contour_result import ContourBounds, Gray8Contours
 from ._contours import ContourWorkspace, find_contours_gray8, find_contours_gray8_into, find_contours_gray8_packed_into
+from ._background_mog2 import Mog2Background, Mog2Options, create_background_mog2
