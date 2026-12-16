@@ -1,9 +1,9 @@
 {
   "name": "tigr_dvision",
-  "description": "TigrDaoMaiVison accelerates Gray8 contour scans and retains four retrieval modes, two path encodings, reusable buffers and geometry measurements.",
-  "summary": "Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
+  "description": "TigrDaoMaiVison adds adaptive Gaussian background subtraction for Gray8 and BGR8 video with configurable learning, shadow masks and reusable outputs.",
+  "summary": "Video background subtraction, Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
   "domain": "vision",
-  "use_when": "Measure Gray8 contours or analyze images with morphology, connected components or template matching.",
+  "use_when": "Separate video foreground or analyze images with contours, morphology, connected components or template matching.",
   "keywords": [
     "computer vision",
     "opencv",
@@ -12,9 +12,10 @@
     "template matching",
     "gray8",
     "histogram",
-    "contours"
+    "contours",
+    "background subtraction"
   ],
-  "latest": "v0.3.6",
+  "latest": "v0.3.7",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
@@ -80,6 +81,12 @@
       "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.6/tigr_dvision-v0.3.6.zip",
       "sha256": "7ca89f816bb941deb93a637386e69f97635ba66c77cdb14bca1cadb4e6def6b3",
       "date": "2026-12-16",
+      "dependencies": {}
+    },
+    "v0.3.7": {
+      "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.7/tigr_dvision-v0.3.7.zip",
+      "sha256": "2c330a2238537075c0fc492e9767c2eb5e49611cfbfaf0da203dee1a9ce19b7f",
+      "date": "2026-12-17",
       "dependencies": {}
     }
   },
