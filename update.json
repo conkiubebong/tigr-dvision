@@ -1,6 +1,6 @@
 {
   "name": "tigr_dvision",
-  "description": "TigrDaoMaiVison adds Gray8 contours with four retrieval modes, two path encodings, reusable buffers and geometry measurements.",
+  "description": "TigrDaoMaiVison accelerates Gray8 contour scans and retains four retrieval modes, two path encodings, reusable buffers and geometry measurements.",
   "summary": "Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
   "domain": "vision",
   "use_when": "Measure Gray8 contours or analyze images with morphology, connected components or template matching.",
@@ -14,7 +14,7 @@
     "histogram",
     "contours"
   ],
-  "latest": "v0.3.5",
+  "latest": "v0.3.6",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
@@ -73,6 +73,12 @@
     "v0.3.5": {
       "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.5/tigr_dvision-v0.3.5.zip",
       "sha256": "03eece4efbf7c1bbd507b4da9975fcc4e6df628c7c449daeb35293f83f143331",
+      "date": "2026-12-16",
+      "dependencies": {}
+    },
+    "v0.3.6": {
+      "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.6/tigr_dvision-v0.3.6.zip",
+      "sha256": "7ca89f816bb941deb93a637386e69f97635ba66c77cdb14bca1cadb4e6def6b3",
       "date": "2026-12-16",
       "dependencies": {}
     }
