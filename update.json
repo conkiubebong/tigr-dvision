@@ -1,7 +1,7 @@
 {
   "name": "tigr_dvision",
-  "description": "TigrDaoMaiVison includes fixed and automatic Gray8 thresholding, in-place native masks, image codecs, morphology, template matching and matrix helpers.",
-  "summary": "Gray8 thresholding, morphology, connected components, distance transforms, template matching, image codecs and matrix helpers.",
+  "description": "TigrDaoMaiVison adds single-channel Gray8 Canny, including apertures 3, 5 and 7, L1 and L2 gradients, and reusable native buffers.",
+  "summary": "Gray8 Canny, thresholding, morphology, connected components, distance transforms, template matching, image codecs and matrix helpers.",
   "domain": "vision",
   "use_when": "Threshold or analyze Gray8 images with morphology, connected components or template matching.",
   "keywords": [
@@ -14,7 +14,7 @@
     "histogram",
     "thresholding"
   ],
-  "latest": "v0.3.3",
+  "latest": "v0.3.4",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-dvision/releases/download/v0.1.0/tigr-dvision-v0.1.0.zip",
@@ -61,6 +61,12 @@
     "v0.3.3": {
       "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.3/tigr_dvision-v0.3.3.zip",
       "sha256": "65bd61894c13ee8a829a32e3213d2450c11271a0534eee361eb916e3262ed936",
+      "date": "2026-12-16",
+      "dependencies": {}
+    },
+    "v0.3.4": {
+      "url": "https://github.com/conkiubebong/tigr_dvision/releases/download/v0.3.4/tigr_dvision-v0.3.4.zip",
+      "sha256": "130faa0d0e057d178789d116b95234b7984f4c8828acfe693e95a1c101374364",
       "date": "2026-12-16",
       "dependencies": {}
     }
